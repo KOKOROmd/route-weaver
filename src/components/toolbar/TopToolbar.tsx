@@ -1,5 +1,6 @@
 import { applySpoilers, getHiddenNodeIds, spoilExceptStart } from '../../utils/spoiler';
 import React, { useMemo, useState } from 'react';
+import { useReactFlow } from '@xyflow/react';
 import {
   Save,
   PanelLeft,
@@ -19,6 +20,7 @@ import {
   LayoutGrid,
   Link2,
   Minimize2,
+  Maximize,
   Maximize2,
   Sun,
   Moon,
@@ -85,6 +87,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const setUiTheme = useFlowStore((s) => s.setUiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
+  const { fitView } = useReactFlow();
 
   const project = useFlowStore((s) =>
     s.projects.find((p) => p.id === s.activeProjectId) ?? s.projects[0]
@@ -480,6 +483,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 <span>全最小化</span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fitView({ padding: 0.12, duration: 320, minZoom: 0.05 })}
+            title="ボード全体が一画面に収まるように表示を調整します"
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${toolBtnClass}`}
+          >
+            <Maximize className="h-3.5 w-3.5 text-emerald-500" />
+            <span>全体表示</span>
           </button>
         </div>
       </div>

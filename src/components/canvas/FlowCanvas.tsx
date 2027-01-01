@@ -5,7 +5,6 @@ import {
   ReactFlow,
   Background,
   Controls,
-  MiniMap,
   BackgroundVariant,
   ConnectionMode,
   MarkerType,
@@ -17,6 +16,7 @@ import { Link2, Layers, X } from 'lucide-react';
 import { FlowCardNode } from '../nodes/FlowCardNode';
 import { LaneNode } from '../nodes/LaneNode';
 import { InteractiveEdge } from '../edges/InteractiveEdge';
+import { DraggableMiniMap } from './DraggableMiniMap';
 import { useFlowStore } from '../../store/useFlowStore';
 import { ACCENT_COLORS, UI_THEMES } from '../../utils/colors';
 import type { AppFlowEdge } from '../../types/flowchart';
@@ -298,7 +298,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         snapGrid={[15, 15]}
         fitView
         fitViewOptions={{ padding: 0.18 }}
-        minZoom={0.15}
+        minZoom={0.05}
         maxZoom={2.2}
         deleteKeyCode={['Delete', 'Backspace']}
       >
@@ -309,15 +309,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
           color={palette.gridDotHex}
         />
         <Controls position="bottom-left" />
-        <MiniMap
-          position="bottom-right"
-          pannable
-          zoomable
-          nodeColor={(node) => {
-            const color = (node.data?.color as keyof typeof ACCENT_COLORS) ?? 'indigo';
-            return ACCENT_COLORS[color]?.hex ?? '#6366f1';
-          }}
-          maskColor={palette.minimapMask}
+        <DraggableMiniMap
+          canvasWrapperRef={canvasWrapperRef}
+          uiTheme={uiTheme}
         />
       </ReactFlow>
     </div>
