@@ -1,0 +1,1087 @@
+import React, { useMemo, useState } from 'react';
+import {
+  MapPin,
+  Clock,
+  Sparkles,
+  Tag,
+  ExternalLink,
+  Copy,
+  Trash2,
+  SlidersHorizontal,
+  GitBranch,
+  Layers,
+  Info,
+  Link2,
+  Unlink,
+  Minimize2,
+  Maximize2,
+  Plus,
+} from 'lucide-react';
+import { useFlowStore } from '../../store/useFlowStore';
+import { ACCENT_COLORS, NODE_KIND_META, UI_THEMES } from '../../utils/colors';
+import type { AccentColor, FlowNodeKind } from '../../types/flowchart';
+
+interface RightInspectorProps {
+  onOpenCustomFields: () => void;
+}
+
+const EDGE_QUICK_LABELS = [
+  '選択肢A',
+  '選択肢B',
+  '成功',
+  '失敗',
+  '条件達成',
+  '条件未達',
+  '次のターンへ',
+];
+
+const TIME_QUICK_CHIPS = [
+  'Turn 1',
+  'Turn 2',
+  'Turn 3',
+  '1日目 朝',
+  '1日目 昼',
+  '1日目 夜',
+];
+
+const PHASE_QUICK_CHIPS = ['春', '夏', '秋', '冬', '第1話', '第2話', '第3話', '探索'];
+
+export const RightInspector: React.FC<RightInspectorProps> = ({
+  onOpenCustomFields,
+}) => {
+  const uiTheme = useFlowStore((s) => s.uiTheme);
+  const isLight = UI_THEMES[uiTheme].isLight;
+
+  const project = useFlowStore((s) =>
+    s.projects.find((p) => p.id === s.activeProjectId) ?? s.projects[0]
+  );
+  const board = useMemo(
+    () =>
+      project.boards.find((b) => b.id === project.activeBoardId) ??
+      project.boards[0],
+    [project]
+  );
+
+  const selectedNodeId = useFlowStore((s) => s.selectedNodeId);
+  const selectedEdgeId = useFlowStore((s) => s.selectedEdgeId);
+
+  const updateNodeData = useFlowStore((s) => s.updateNodeData);
+  const toggleNodeMinimized = useFlowStore((s) => s.toggleNodeMinimized);
+  const duplicateNode = useFlowStore((s) => s.duplicateNode);
+  const deleteNode = useFlowStore((s) => s.deleteNode);
+  const connectNodesDirect = useFlowStore((s) => s.connectNodesDirect);
+  const startConnectFromNode = useFlowStore((s) => s.startConnectFromNode);
+  const disconnectAllNodeEdges = useFlowStore((s) => s.disconnectAllNodeEdges);
+  const updateEdgeProps = useFlowStore((s) => s.updateEdgeProps);
+  const deleteEdge = useFlowStore((s) => s.deleteEdge);
+  const updateBoardMeta = useFlowStore((s) => s.updateBoardMeta);
+  const setActiveBoard = useFlowStore((s) => s.setActiveBoard);
+  const setSelectedNodeId = useFlowStore((s) => s.setSelectedNodeId);
+
+  const [quickConnectTargetId, setQuickConnectTargetId] = useState('');
+  const [quickConnectLabel, setQuickConnectLabel] = useState('');
+
+  const selectedNode = useMemo(
+    () => board.nodes.find((n) => n.id === selectedNodeId) ?? null,
+    [board.nodes, selectedNodeId]
+  );
+
+  const selectedEdge = useMemo(
+    () => board.edges.find((e) => e.id === selectedEdgeId) ?? null,
+    [board.edges, selectedEdgeId]
+  );
+
+  // プロジェクト全体で使われている「場所」「ルートタグ」「季節/話数」を自動サジェスト用に収集
+  const suggestions = useMemo(() => {
+    const locations = new Set<string>();
+    const routes = new Set<string>();
+    const phases = new Set<string>();
+
+    for (const b of project.boards) {
+      if (b.defaultLocation) locations.add(b.defaultLocation);
+      for (const n of b.nodes) {
+        if (n.data.location) locations.add(n.data.location);
+        if (n.data.routeTag) routes.add(n.data.routeTag);
+        if (n.data.seasonOrPhase) phases.add(n.data.seasonOrPhase);
+      }
+    }
+    return {
+      locations: Array.from(locations),
+      routes: Array.from(routes),
+      phases: Array.from(phases),
+    };
+  }, [project.boards]);
+
+  const panelClass = isLight
+    ? 'border-slate-200 bg-white/95 text-slate-800'
+    : 'border-slate-800 bg-slate-900/95 text-slate-100';
+
+  const headerBorderClass = isLight ? 'border-slate-200' : 'border-slate-800';
+
+  const inputClass = isLight
+    ? 'border-slate-300 bg-white text-slate-900 focus:border-indigo-500'
+    : 'border-slate-700 bg-slate-950 text-white focus:border-indigo-500';
+
+  const subBoxClass = isLight
+    ? 'border-slate-200 bg-slate-50/90'
+    : 'border-slate-800 bg-slate-950/60';
+
+  const labelTextClass = isLight ? 'text-slate-600' : 'text-slate-300';
+
+  // 1) ノード選択時の編集パネル
+  if (selectedNode) {
+    const { data } = selectedNode;
+    const isLane = data.kind === 'lane';
+    const targetLinkBoard = project.boards.find((b) => b.id === data.linkedBoardId);
+
+    const otherCardNodes = board.nodes.filter(
+      (n) => n.id !== selectedNode.id && n.data.kind !== 'lane'
+    );
+    const nodeTitleById = new Map(
+      board.nodes.map((n) => [n.id, n.data.title || '（無題）'])
+    );
+    const incomingEdges = board.edges.filter((e) => e.target === selectedNode.id);
+    const outgoingEdges = board.edges.filter((e) => e.source === selectedNode.id);
+
+    return (
+      <aside className={`flex h-full w-80 shrink-0 flex-col border-l transition-colors ${panelClass}`}>
+        <div className={`flex items-center justify-between border-b px-3.5 py-2.5 ${headerBorderClass}`}>
+          <div className="flex items-center gap-1.5">
+            {isLane ? (
+              <Layers className="h-4 w-4 text-sky-500" />
+            ) : (
+              <GitBranch className="h-4 w-4 text-indigo-500" />
+            )}
+            <span className="text-xs font-bold">
+              {isLane ? 'レーン・枠の編集' : 'ノード詳細・接続・時間'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            {!isLane && (
+              <button
+                type="button"
+                onClick={() => toggleNodeMinimized(selectedNode.id)}
+                title={data.minimized ? '通常表示に展開' : '最小表示に折りたたむ'}
+                className={`rounded-md p-1.5 transition ${
+                  isLight
+                    ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                {data.minimized ? (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => duplicateNode(selectedNode.id)}
+              title="ノードを複製"
+              className={`rounded-md p-1.5 transition ${
+                isLight
+                  ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteNode(selectedNode.id)}
+              title="ノードを削除"
+              className="rounded-md p-1.5 text-rose-500 hover:bg-rose-500/15 transition"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+          {/* 基本タイトル・種別・色 */}
+          <div className="space-y-2.5">
+            <div>
+              <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                タイトル
+              </label>
+              <input
+                type="text"
+                value={data.title}
+                onChange={(e) =>
+                  updateNodeData(selectedNode.id, { title: e.target.value })
+                }
+                placeholder="シーン名・イベント名"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-none ${inputClass}`}
+              />
+            </div>
+
+            {isLane ? (
+              <div>
+                <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                  サブタイトル・補足
+                </label>
+                <input
+                  type="text"
+                  value={data.laneSubtitle ?? ''}
+                  onChange={(e) =>
+                    updateNodeData(selectedNode.id, {
+                      laneSubtitle: e.target.value,
+                    })
+                  }
+                  placeholder="例: 導入フェーズ・自由行動パート"
+                  className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                    ノード種別
+                  </label>
+                  <select
+                    value={data.kind}
+                    onChange={(e) => {
+                      const nextKind = e.target.value as FlowNodeKind;
+                      updateNodeData(selectedNode.id, {
+                        kind: nextKind,
+                        color: NODE_KIND_META[nextKind].defaultColor,
+                      });
+                    }}
+                    className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                  >
+                    {(Object.keys(NODE_KIND_META) as FlowNodeKind[])
+                      .filter((k) => k !== 'lane')
+                      .map((k) => (
+                        <option key={k} value={k}>
+                          {NODE_KIND_META[k].label}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                    <span className="inline-flex items-center gap-1">
+                      <Tag className="h-3 w-3 text-indigo-500" />
+                      ルート区分
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    list="route-tag-suggestions"
+                    value={data.routeTag}
+                    onChange={(e) =>
+                      updateNodeData(selectedNode.id, { routeTag: e.target.value })
+                    }
+                    placeholder="共通 / 聖女 / 勇者..."
+                    className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                  />
+                  <datalist id="route-tag-suggestions">
+                    {suggestions.routes.map((r) => (
+                      <option key={r} value={r} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+            )}
+
+            {/* カラーパレット */}
+            <div className="flex items-center justify-between pt-0.5">
+              <div className="flex items-center gap-1.5">
+                {(Object.keys(ACCENT_COLORS) as AccentColor[]).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => updateNodeData(selectedNode.id, { color: c })}
+                    title={ACCENT_COLORS[c].label}
+                    style={{ backgroundColor: ACCENT_COLORS[c].hex }}
+                    className={`h-5 w-5 rounded-full transition-transform ${
+                      data.color === c
+                        ? 'scale-115 ring-2 ring-indigo-500 ring-offset-1'
+                        : 'opacity-65 hover:opacity-100'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* ===== 既存ノードとの簡単接続・切り離しエリア ===== */}
+          {!isLane && (
+            <div
+              className={`rounded-xl border p-3 space-y-2.5 ${
+                isLight
+                  ? 'border-emerald-200 bg-emerald-50/50'
+                  : 'border-emerald-500/30 bg-emerald-950/15'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-bold ${
+                    isLight ? 'text-emerald-800' : 'text-emerald-300'
+                  }`}
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  既存ノードとの接続・切り離し
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => startConnectFromNode(selectedNode.id)}
+                  className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-emerald-500 transition"
+                >
+                  キャンバス上でクリック接続
+                </button>
+              </div>
+
+              {/* リストから選んでワンクリック接続 */}
+              {otherCardNodes.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex gap-1">
+                    <select
+                      value={quickConnectTargetId}
+                      onChange={(e) => setQuickConnectTargetId(e.target.value)}
+                      className={`flex-1 min-w-0 rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                    >
+                      <option value="">接続する相手ノードを選択...</option>
+                      {otherCardNodes.map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.data.title}
+                          {n.data.timeLabel ? ` (${n.data.timeLabel})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!quickConnectTargetId}
+                      onClick={() => {
+                        if (!quickConnectTargetId) return;
+                        connectNodesDirect(
+                          selectedNode.id,
+                          quickConnectTargetId,
+                          quickConnectLabel.trim()
+                        );
+                        setQuickConnectTargetId('');
+                        setQuickConnectLabel('');
+                      }}
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40 transition"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      接続
+                    </button>
+                  </div>
+                  {quickConnectTargetId && (
+                    <input
+                      type="text"
+                      value={quickConnectLabel}
+                      onChange={(e) => setQuickConnectLabel(e.target.value)}
+                      placeholder="分岐ラベル（省略可: 選択肢A など）"
+                      className={`w-full rounded-lg border px-2 py-1 text-[11px] outline-none ${inputClass}`}
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* 現在つながっている接続線一覧とワンクリック切り離し */}
+              {incomingEdges.length === 0 && outgoingEdges.length === 0 ? (
+                <div className="text-[11px] text-slate-400">
+                  まだ他のノードと接続されていません。
+                </div>
+              ) : (
+                <div className="space-y-1.5 pt-1">
+                  {incomingEdges.map((e) => (
+                    <div
+                      key={e.id}
+                      className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
+                        isLight
+                          ? 'border-slate-200 bg-white'
+                          : 'border-slate-800 bg-slate-900/90'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedNodeId(e.source)}
+                        className="truncate text-left hover:underline"
+                        title="クリックでこのノードへ移動"
+                      >
+                        <span className="text-slate-400 mr-1">← 元:</span>
+                        <span className="font-medium">
+                          {nodeTitleById.get(e.source)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteEdge(e.id)}
+                        title="この接続を切り離す"
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-500 hover:bg-rose-600 hover:text-white transition"
+                      >
+                        <Unlink className="h-2.5 w-2.5" />
+                        切離
+                      </button>
+                    </div>
+                  ))}
+
+                  {outgoingEdges.map((e) => (
+                    <div
+                      key={e.id}
+                      className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
+                        isLight
+                          ? 'border-slate-200 bg-white'
+                          : 'border-slate-800 bg-slate-900/90'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedNodeId(e.target)}
+                        className="truncate text-left hover:underline"
+                        title="クリックでこのノードへ移動"
+                      >
+                        <span className="text-indigo-400 mr-1">→ 先:</span>
+                        <span className="font-medium">
+                          {nodeTitleById.get(e.target)}
+                        </span>
+                        {e.label && (
+                          <span className="ml-1 text-[10px] text-slate-400">
+                            [{String(e.label)}]
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteEdge(e.id)}
+                        title="この接続を切り離す"
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-500 hover:bg-rose-600 hover:text-white transition"
+                      >
+                        <Unlink className="h-2.5 w-2.5" />
+                        切離
+                      </button>
+                    </div>
+                  ))}
+
+                  {incomingEdges.length + outgoingEdges.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => disconnectAllNodeEdges(selectedNode.id)}
+                      className="w-full rounded-lg border border-rose-500/30 py-1 text-[10.5px] font-semibold text-rose-500 hover:bg-rose-600 hover:text-white transition"
+                    >
+                      このノードの全接続を一括で切り離す
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 専用エリア：場所・時間（ターン数・季節・話数など） */}
+          <div
+            className={`rounded-xl border p-3 space-y-2.5 ${
+              isLight
+                ? 'border-indigo-200 bg-indigo-50/40'
+                : 'border-indigo-500/30 bg-slate-950/80'
+            }`}
+          >
+            <div
+              className={`text-[11px] font-bold flex items-center justify-between ${
+                isLight ? 'text-indigo-800' : 'text-indigo-300'
+              }`}
+            >
+              <span>場所・時間（同じ時間軸は整列時に同列・同行に配置）</span>
+            </div>
+
+            {/* 場所入力 */}
+            <div>
+              <label
+                className={`flex items-center gap-1 text-[11px] font-medium mb-1 ${
+                  isLight ? 'text-emerald-700' : 'text-emerald-300'
+                }`}
+              >
+                <MapPin className="h-3 w-3" />
+                {project.locationAxisLabel}
+              </label>
+              <input
+                type="text"
+                list="location-suggestions"
+                value={data.location}
+                onChange={(e) =>
+                  updateNodeData(selectedNode.id, { location: e.target.value })
+                }
+                placeholder="例: 王都・大聖堂 / 地下遺跡B1 / 魔王城"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+              />
+              <datalist id="location-suggestions">
+                {suggestions.locations.map((loc) => (
+                  <option key={loc} value={loc} />
+                ))}
+              </datalist>
+            </div>
+
+            {/* 時間・ターン入力 */}
+            <div>
+              <label
+                className={`flex items-center gap-1 text-[11px] font-medium mb-1 ${
+                  isLight ? 'text-amber-700' : 'text-amber-300'
+                }`}
+              >
+                <Clock className="h-3 w-3" />
+                {project.timeAxisLabel}
+              </label>
+              <input
+                type="text"
+                value={data.timeLabel}
+                onChange={(e) =>
+                  updateNodeData(selectedNode.id, { timeLabel: e.target.value })
+                }
+                placeholder="例: Turn 1 / Turn 2 / 1日目 朝 / 14:00"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+              />
+              <div className="mt-1 flex flex-wrap gap-1">
+                {TIME_QUICK_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() =>
+                      updateNodeData(selectedNode.id, { timeLabel: chip })
+                    }
+                    className={`rounded px-1.5 py-0.5 text-[10px] transition ${
+                      isLight
+                        ? 'bg-white border border-slate-200 text-slate-700 hover:bg-amber-100'
+                        : 'bg-slate-800/90 text-slate-300 hover:bg-amber-600/40 hover:text-amber-100'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 季節・話数・フェーズ入力 */}
+            <div>
+              <label
+                className={`flex items-center gap-1 text-[11px] font-medium mb-1 ${
+                  isLight ? 'text-sky-700' : 'text-sky-300'
+                }`}
+              >
+                <Sparkles className="h-3 w-3" />
+                {project.phaseAxisLabel}
+              </label>
+              <input
+                type="text"
+                list="phase-suggestions"
+                value={data.seasonOrPhase}
+                onChange={(e) =>
+                  updateNodeData(selectedNode.id, {
+                    seasonOrPhase: e.target.value,
+                  })
+                }
+                placeholder="例: 春 / 夏 / 第2話 / クライマックス"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+              />
+              <datalist id="phase-suggestions">
+                {suggestions.phases.map((p) => (
+                  <option key={p} value={p} />
+                ))}
+              </datalist>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {PHASE_QUICK_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() =>
+                      updateNodeData(selectedNode.id, { seasonOrPhase: chip })
+                    }
+                    className={`rounded px-1.5 py-0.5 text-[10px] transition ${
+                      isLight
+                        ? 'bg-white border border-slate-200 text-slate-700 hover:bg-sky-100'
+                        : 'bg-slate-800/90 text-slate-300 hover:bg-sky-600/40 hover:text-sky-100'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 概要・メモ */}
+          {!isLane && (
+            <div>
+              <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                内容・シナリオメモ
+              </label>
+              <textarea
+                rows={4}
+                value={data.summary}
+                onChange={(e) =>
+                  updateNodeData(selectedNode.id, { summary: e.target.value })
+                }
+                placeholder="イベントの流れ、選択肢の詳細、アイデアや演出メモなどを記入..."
+                className={`w-full rounded-lg border px-2.5 py-2 text-xs leading-relaxed outline-none resize-y ${inputClass}`}
+              />
+            </div>
+          )}
+
+          {/* 別ボード（別ルート・別話数）へのジャンプ接続 */}
+          {!isLane && (
+            <div
+              className={`rounded-xl border p-3 space-y-2 ${
+                isLight
+                  ? 'border-violet-200 bg-violet-50/50'
+                  : 'border-violet-500/30 bg-violet-950/20'
+              }`}
+            >
+              <div
+                className={`flex items-center gap-1.5 text-[11px] font-bold ${
+                  isLight ? 'text-violet-800' : 'text-violet-300'
+                }`}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>別ルート・別話数へのジャンプ接続</span>
+              </div>
+              <select
+                value={data.linkedBoardId ?? ''}
+                onChange={(e) =>
+                  updateNodeData(selectedNode.id, {
+                    linkedBoardId: e.target.value || undefined,
+                    linkedNodeId: undefined,
+                  })
+                }
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+              >
+                <option value="">（接続なし）</option>
+                {project.boards
+                  .filter((b) => b.id !== board.id)
+                  .map((b) => (
+                    <option key={b.id} value={b.id}>
+                      [{b.category}] {b.name}
+                    </option>
+                  ))}
+              </select>
+
+              {targetLinkBoard && (
+                <>
+                  <select
+                    value={data.linkedNodeId ?? ''}
+                    onChange={(e) =>
+                      updateNodeData(selectedNode.id, {
+                        linkedNodeId: e.target.value || undefined,
+                      })
+                    }
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                  >
+                    <option value="">（ボード全体へ遷移）</option>
+                    {targetLinkBoard.nodes
+                      .filter((n) => n.data.kind !== 'lane')
+                      .map((n) => (
+                        <option key={n.id} value={n.id}>
+                          ↪ {n.data.title}
+                        </option>
+                      ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveBoard(targetLinkBoard.id, data.linkedNodeId)
+                    }
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 transition"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    遷移先ボードを開く
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* カスタム項目入力エリア */}
+          {!isLane && (
+            <div className={`rounded-xl border p-3 space-y-2.5 ${subBoxClass}`}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold">カスタム項目</span>
+                <button
+                  type="button"
+                  onClick={onOpenCustomFields}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] transition ${
+                    isLight
+                      ? 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                      : 'bg-slate-800 text-indigo-300 hover:bg-slate-700'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  項目を管理
+                </button>
+              </div>
+
+              {project.customFields.length === 0 ? (
+                <p className="text-[11px] text-slate-500">
+                  フラグ、好感度、登場人物、TRPG判定技能など自由な項目を追加できます。
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {project.customFields.map((cf) => {
+                    const val = data.customValues?.[cf.id];
+                    const setVal = (v: string | number | boolean) => {
+                      updateNodeData(selectedNode.id, {
+                        customValues: {
+                          ...(data.customValues ?? {}),
+                          [cf.id]: v,
+                        },
+                      });
+                    };
+
+                    return (
+                      <div key={cf.id}>
+                        <div className="flex items-center justify-between mb-0.5">
+                          <label className={`text-[11px] font-medium ${labelTextClass}`}>
+                            {cf.name}
+                          </label>
+                          {cf.showOnCard && (
+                            <span className="text-[9.5px] text-slate-400">
+                              カード表示
+                            </span>
+                          )}
+                        </div>
+
+                        {cf.type === 'boolean' ? (
+                          <label className="inline-flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(val)}
+                              onChange={(e) => setVal(e.target.checked)}
+                              className="rounded border-slate-400 text-indigo-600"
+                            />
+                            <span className="text-xs">
+                              {val ? 'ON (有効)' : 'OFF'}
+                            </span>
+                          </label>
+                        ) : cf.type === 'select' ? (
+                          <select
+                            value={String(val ?? '')}
+                            onChange={(e) => setVal(e.target.value)}
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                          >
+                            <option value="">（未選択）</option>
+                            {(cf.options ?? []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type={cf.type === 'number' ? 'number' : 'text'}
+                            value={val !== undefined ? String(val) : ''}
+                            placeholder={cf.placeholder ?? ''}
+                            onChange={(e) =>
+                              setVal(
+                                cf.type === 'number'
+                                  ? e.target.value === ''
+                                    ? ''
+                                    : Number(e.target.value)
+                                  : e.target.value
+                              )
+                            }
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  // 2) エッジ（接続線）選択時の編集パネル
+  if (selectedEdge) {
+    return (
+      <aside className={`flex h-full w-80 shrink-0 flex-col border-l transition-colors ${panelClass}`}>
+        <div className={`flex items-center justify-between border-b px-3.5 py-2.5 ${headerBorderClass}`}>
+          <span className="text-xs font-bold">接続線（分岐条件）の編集</span>
+          <button
+            type="button"
+            onClick={() => deleteEdge(selectedEdge.id)}
+            title="接続線を切り離す"
+            className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500 transition"
+          >
+            <Unlink className="h-3 w-3" />
+            切り離す
+          </button>
+        </div>
+
+        <div className="p-3.5 space-y-4 text-xs">
+          <div>
+            <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+              ラベル（選択肢テキスト・分岐条件）
+            </label>
+            <input
+              type="text"
+              value={String(selectedEdge.label ?? '')}
+              onChange={(e) =>
+                updateEdgeProps(selectedEdge.id, { label: e.target.value })
+              }
+              placeholder="例: 選択肢A：聖女を助ける / 好感度5以上"
+              className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+            />
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {EDGE_QUICK_LABELS.map((lbl) => (
+                <button
+                  key={lbl}
+                  type="button"
+                  onClick={() => updateEdgeProps(selectedEdge.id, { label: lbl })}
+                  className={`rounded px-2 py-0.5 text-[10.5px] transition ${
+                    isLight
+                      ? 'bg-slate-100 text-slate-700 hover:bg-indigo-600 hover:text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-indigo-600 hover:text-white'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className={`block text-[11px] font-semibold mb-1.5 ${labelTextClass}`}>
+              線の色
+            </label>
+            <div className="flex items-center gap-1.5">
+              {(Object.keys(ACCENT_COLORS) as AccentColor[]).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => updateEdgeProps(selectedEdge.id, { color: c })}
+                  style={{ backgroundColor: ACCENT_COLORS[c].hex }}
+                  className={`h-5 w-5 rounded-full transition-transform ${
+                    selectedEdge.data?.color === c
+                      ? 'scale-115 ring-2 ring-indigo-500 ring-offset-1'
+                      : 'opacity-65 hover:opacity-100'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-1">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(selectedEdge.animated)}
+                onChange={(e) =>
+                  updateEdgeProps(selectedEdge.id, { animated: e.target.checked })
+                }
+                className="rounded border-slate-400"
+              />
+              <span>流れアニメーション表示（重要分岐など）</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(selectedEdge.data?.dashed)}
+                onChange={(e) =>
+                  updateEdgeProps(selectedEdge.id, { dashed: e.target.checked })
+                }
+                className="rounded border-slate-400"
+              />
+              <span>破線にする（サブ分岐・回想・参照線）</span>
+            </label>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  // 3) 未選択時：現在のルート／ボード自体の設定＆統計
+  const cardNodes = board.nodes.filter((n) => n.data.kind !== 'lane');
+  const endingCount = cardNodes.filter((n) => n.data.kind === 'ending').length;
+  const branchCount = cardNodes.filter(
+    (n) => n.data.kind === 'branch' || n.data.kind === 'condition'
+  ).length;
+
+  return (
+    <aside className={`flex h-full w-80 shrink-0 flex-col border-l transition-colors ${panelClass}`}>
+      <div className={`flex items-center gap-1.5 border-b px-3.5 py-2.5 ${headerBorderClass}`}>
+        <Info className="h-4 w-4 text-indigo-500" />
+        <span className="text-xs font-bold">現在のルート / ボード設定</span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5 text-xs">
+        <div>
+          <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+            ボード名（ルート名・話数タイトル）
+          </label>
+          <input
+            type="text"
+            value={board.name}
+            onChange={(e) => updateBoardMeta(board.id, { name: e.target.value })}
+            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${inputClass}`}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+              分類カテゴリ
+            </label>
+            <input
+              type="text"
+              value={board.category}
+              onChange={(e) =>
+                updateBoardMeta(board.id, { category: e.target.value })
+              }
+              placeholder="共通ルート / 個別ルート / 話数別"
+              className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+            />
+          </div>
+          <div>
+            <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+              対象話数・範囲
+            </label>
+            <input
+              type="text"
+              value={board.episodeOrScope}
+              onChange={(e) =>
+                updateBoardMeta(board.id, { episodeOrScope: e.target.value })
+              }
+              placeholder="例: 第1話〜第2話"
+              className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label
+              className={`block text-[11px] font-semibold mb-1 ${
+                isLight ? 'text-emerald-700' : 'text-emerald-300'
+              }`}
+            >
+              主な舞台（初期場所）
+            </label>
+            <input
+              type="text"
+              value={board.defaultLocation}
+              onChange={(e) =>
+                updateBoardMeta(board.id, { defaultLocation: e.target.value })
+              }
+              placeholder="例: 王都アステリア"
+              className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+            />
+          </div>
+          <div>
+            <label
+              className={`block text-[11px] font-semibold mb-1 ${
+                isLight ? 'text-amber-700' : 'text-amber-300'
+              }`}
+            >
+              時間・季節の範囲
+            </label>
+            <input
+              type="text"
+              value={board.defaultTimeRange}
+              onChange={(e) =>
+                updateBoardMeta(board.id, { defaultTimeRange: e.target.value })
+              }
+              placeholder="例: 春 / Turn 1-3"
+              className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+            テーマカラー
+          </label>
+          <div className="flex items-center gap-1.5">
+            {(Object.keys(ACCENT_COLORS) as AccentColor[]).map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => updateBoardMeta(board.id, { color: c })}
+                style={{ backgroundColor: ACCENT_COLORS[c].hex }}
+                className={`h-5 w-5 rounded-full transition-transform ${
+                  board.color === c
+                    ? 'scale-115 ring-2 ring-indigo-500 ring-offset-1'
+                    : 'opacity-65 hover:opacity-100'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+            ボード概要・ルート方針メモ
+          </label>
+          <textarea
+            rows={3}
+            value={board.description}
+            onChange={(e) =>
+              updateBoardMeta(board.id, { description: e.target.value })
+            }
+            placeholder="このルートや話数のテーマ、クリア条件、注意点など..."
+            className={`w-full rounded-lg border px-2.5 py-2 text-xs outline-none resize-y ${inputClass}`}
+          />
+        </div>
+
+        {/* ボード統計カード */}
+        <div className={`rounded-xl border p-3 space-y-2 ${subBoxClass}`}>
+          <div className="text-[11px] font-bold">ボード構成サマリー</div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div
+              className={`rounded-lg p-2 border ${
+                isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+              }`}
+            >
+              <div className="text-base font-bold text-indigo-500">
+                {cardNodes.length}
+              </div>
+              <div className="text-[10px] text-slate-400">総ノード</div>
+            </div>
+            <div
+              className={`rounded-lg p-2 border ${
+                isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+              }`}
+            >
+              <div className="text-base font-bold text-amber-500">
+                {branchCount}
+              </div>
+              <div className="text-[10px] text-slate-400">分岐・判定</div>
+            </div>
+            <div
+              className={`rounded-lg p-2 border ${
+                isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
+              }`}
+            >
+              <div className="text-base font-bold text-rose-500">
+                {endingCount}
+              </div>
+              <div className="text-[10px] text-slate-400">結末・END</div>
+            </div>
+          </div>
+        </div>
+
+        {/* 操作ヒント */}
+        <div
+          className={`rounded-xl border p-3 text-[11px] leading-relaxed space-y-1 ${
+            isLight
+              ? 'border-slate-200 bg-slate-50 text-slate-600'
+              : 'border-slate-800/80 bg-slate-950/40 text-slate-400'
+          }`}
+        >
+          <div className="font-semibold">素早い操作のコツ</div>
+          <div>・<strong>「接続 / 切離」</strong>ボタン（またはカードの🔗）でクリック接続</div>
+          <div>・接続線にマウスを乗せると<strong>「切り離す」</strong>ボタンが出現</div>
+          <div>・<strong>縦整列 / 横整列</strong>で同じ時間軸のノードが同じ行・列に整列</div>
+          <div>・<strong>被り解消</strong>で現在の配置のまま重なりだけを整理</div>
+        </div>
+      </div>
+    </aside>
+  );
+};

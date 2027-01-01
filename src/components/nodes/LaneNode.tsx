@@ -1,0 +1,107 @@
+import { memo } from 'react';
+import { NodeResizer, type NodeProps } from '@xyflow/react';
+import { Layers, Clock, MapPin } from 'lucide-react';
+import type { AppFlowNode } from '../../types/flowchart';
+import { ACCENT_COLORS, UI_THEMES } from '../../utils/colors';
+import { useFlowStore } from '../../store/useFlowStore';
+
+export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) => {
+  const uiTheme = useFlowStore((s) => s.uiTheme);
+  const isLight = UI_THEMES[uiTheme].isLight;
+  const theme = ACCENT_COLORS[data.color] ?? ACCENT_COLORS.sky;
+  const updateLaneDimensions = useFlowStore((s) => s.updateLaneDimensions);
+
+  const laneBg = isLight ? theme.lightLaneBg : theme.laneBg;
+  const laneBorder = isLight ? theme.lightLaneBorder : theme.laneBorder;
+  const headerBg = isLight ? theme.lightHeaderBg : theme.headerBg;
+  const badgeText = isLight ? theme.lightBadgeText : theme.badgeText;
+
+  return (
+    <div
+      style={{
+        backgroundColor: laneBg,
+        borderColor: selected ? '#6366f1' : laneBorder,
+      }}
+      className="h-full w-full min-w-[260px] min-h-[160px] rounded-2xl border-2 border-dashed transition-colors flex flex-col justify-between pointer-events-auto"
+    >
+      <NodeResizer
+        isVisible={selected}
+        minWidth={260}
+        minHeight={160}
+        lineClassName="!border-indigo-500"
+        handleClassName="!h-3 !w-3 !rounded-sm !bg-indigo-500 !border-white"
+        onResizeEnd={(_event, params) => {
+          updateLaneDimensions(id, Math.round(params.width), Math.round(params.height));
+        }}
+      />
+
+      {/* レーン上部ヘッダー */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 rounded-t-xl px-4 py-2 border-b ${
+          isLight ? 'border-slate-200/80' : 'border-white/10'
+        } ${headerBg}`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Layers className={`h-4 w-4 shrink-0 ${badgeText}`} />
+          <div className="min-w-0">
+            <div
+              className={`truncate text-sm font-bold ${
+                isLight ? 'text-slate-800' : 'text-slate-100'
+              }`}
+            >
+              {data.title || '時間軸・ルート枠'}
+            </div>
+            {data.laneSubtitle && (
+              <div
+                className={`truncate text-[11px] ${
+                  isLight ? 'text-slate-600' : 'text-slate-300/80'
+                }`}
+              >
+                {data.laneSubtitle}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 text-[11px]">
+          {data.location && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 border ${
+                isLight
+                  ? 'bg-white/90 text-emerald-700 border-emerald-200'
+                  : 'bg-slate-900/75 text-emerald-300 border-emerald-500/20'
+              }`}
+            >
+              <MapPin className="h-3 w-3" />
+              {data.location}
+            </span>
+          )}
+          {(data.timeLabel || data.seasonOrPhase) && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 border ${
+                isLight
+                  ? 'bg-white/90 text-amber-800 border-amber-200'
+                  : 'bg-slate-900/75 text-amber-200 border-amber-500/20'
+              }`}
+            >
+              <Clock className="h-3 w-3" />
+              {[data.seasonOrPhase, data.timeLabel].filter(Boolean).join(' / ')}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {selected && (
+        <div
+          className={`px-3 py-1 text-right text-[10px] select-none ${
+            isLight ? 'text-slate-500' : 'text-slate-400'
+          }`}
+        >
+          四隅をドラッグして枠サイズを調整できます
+        </div>
+      )}
+    </div>
+  );
+});
+
+LaneNode.displayName = 'LaneNode';

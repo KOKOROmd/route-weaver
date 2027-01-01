@@ -1,0 +1,245 @@
+import { toPng, toSvg } from 'html-to-image';
+import { getNodesBounds, getViewportForBounds } from '@xyflow/react';
+import type {
+  AppFlowNode,
+  FlowBoard,
+  FlowProject,
+} from '../types/flowchart';
+import { NODE_KIND_META } from './colors';
+
+function sanitizeMermaidLabel(text: string): string {
+  return text
+    .replace(/"/g, '”')
+    .replace(/\r?\n/g, ' ')
+    .trim();
+}
+
+export function generateBoardMarkdown(
+  project: FlowProject,
+  board: FlowBoard,
+  includeMermaid = true
+): string {
+  const lines: string[] = [];
+  lines.push(`## ${board.name}`);
+  lines.push('');
+
+  const metaItems: string[] = [];
+  if (board.category) metaItems.push(`- **分類**: ${board.category}`);
+  if (board.episodeOrScope) metaItems.push(`- **対象範囲**: ${board.episodeOrScope}`);
+  if (board.defaultLocation)
+    metaItems.push(`- **${project.locationAxisLabel}**: ${board.defaultLocation}`);
+  if (board.defaultTimeRange)
+    metaItems.push(`- **${project.timeAxisLabel}範囲**: ${board.defaultTimeRange}`);
+  if (board.description) metaItems.push(`- **概要**: ${board.description}`);
+
+  if (metaItems.length > 0) {
+    lines.push(...metaItems);
+    lines.push('');
+  }
+
+  const cardNodes = [...board.nodes]
+    .filter((n) => n.data.kind !== 'lane')
+    .sort((a, b) =>
+      Math.abs(a.position.y - b.position.y) > 60
+        ? a.position.y - b.position.y
+        : a.position.x - b.position.x
+    );
+
+  // Mermaid フローチャートブロック生成
+  if (includeMermaid && cardNodes.length > 0) {
+    lines.push('### フロー図 (Mermaid)');
+    lines.push('');
+    lines.push('```mermaid');
+    lines.push('flowchart TD');
+
+    const safeIdMap = new Map<string, string>();
+    cardNodes.forEach((n, idx) => {
+      const safeId = `N${idx + 1}`;
+      safeIdMap.set(n.id, safeId);
+
+      const subInfo = [n.data.location, n.data.timeLabel]
+        .filter(Boolean)
+        .join(' / ');
+      const fullLabel = subInfo
+        ? `${sanitizeMermaidLabel(n.data.title)} (${sanitizeMermaidLabel(subInfo)})`
+        : sanitizeMermaidLabel(n.data.title);
+
+      if (n.data.kind === 'branch' || n.data.kind === 'condition') {
+        lines.push(`  ${safeId}{"${fullLabel}"}`);
+      } else if (n.data.kind === 'ending' || n.data.kind === 'portal') {
+        lines.push(`  ${safeId}(["${fullLabel}"])`);
+      } else {
+        lines.push(`  ${safeId}["${fullLabel}"]`);
+      }
+    });
+
+    for (const e of board.edges) {
+      const src = safeIdMap.get(e.source);
+      const tgt = safeIdMap.get(e.target);
+      if (!src || !tgt) continue;
+      const lbl = e.label ? sanitizeMermaidLabel(String(e.label)) : '';
+      if (lbl) {
+        lines.push(`  ${src} -->|"${lbl}"| ${tgt}`);
+      } else {
+        lines.push(`  ${src} --> ${tgt}`);
+      }
+    }
+
+    lines.push('```');
+    lines.push('');
+  }
+
+  // シーン・ノード詳細リスト
+  lines.push('### シーン・ノード詳細');
+  lines.push('');
+
+  const nodeTitleMap = new Map(board.nodes.map((n) => [n.id, n.data.title]));
+
+  cardNodes.forEach((n, idx) => {
+    const kindLabel = NODE_KIND_META[n.data.kind]?.label ?? n.data.kind;
+    const tagPart = n.data.routeTag ? ` [${n.data.routeTag}]` : '';
+    lines.push(`#### ${idx + 1}. ${n.data.title}${tagPart}（${kindLabel}）`);
+
+    const attrs: string[] = [];
+    if (n.data.location)
+      attrs.push(`**${project.locationAxisLabel}**: ${n.data.location}`);
+    if (n.data.timeLabel)
+      attrs.push(`**${project.timeAxisLabel}**: ${n.data.timeLabel}`);
+    if (n.data.seasonOrPhase)
+      attrs.push(`**${project.phaseAxisLabel}**: ${n.data.seasonOrPhase}`);
+
+    if (attrs.length > 0) {
+      lines.push(`- ${attrs.join(' ｜ ')}`);
+    }
+
+    // カスタム項目
+    for (const cf of project.customFields) {
+      const val = n.data.customValues?.[cf.id];
+      if (val !== undefined && val !== '' && val !== false) {
+        const display = typeof val === 'boolean' ? 'ON' : String(val);
+        lines.push(`- **${cf.name}**: ${display}`);
+      }
+    }
+
+    if (n.data.summary) {
+      lines.push(`- **内容**: ${n.data.summary.replace(/\r?\n/g, ' ')}`);
+    }
+
+    // 接続先
+    const outEdges = board.edges.filter((e) => e.source === n.id);
+    for (const oe of outEdges) {
+      const targetTitle = nodeTitleMap.get(oe.target) ?? oe.target;
+      const cond = oe.label ? `[${oe.label}] ` : '';
+      lines.push(`- → 遷移: ${cond}**${targetTitle}**`);
+    }
+
+    // 別ボードへのジャンプ接続
+    if (n.data.linkedBoardId) {
+      const linkedB = project.boards.find((b) => b.id === n.data.linkedBoardId);
+      if (linkedB) {
+        const linkedN = n.data.linkedNodeId
+          ? linkedB.nodes.find((tn) => tn.id === n.data.linkedNodeId)
+          : undefined;
+        lines.push(
+          `- ↪ **別ルート接続**: ${linkedB.name}${
+            linkedN ? ` / ${linkedN.data.title}` : ''
+          }`
+        );
+      }
+    }
+
+    lines.push('');
+  });
+
+  return lines.join('\n');
+}
+
+export function generateProjectMarkdown(
+  project: FlowProject,
+  scope: 'active' | 'all',
+  includeMermaid = true
+): string {
+  const header: string[] = [
+    `# ${project.name}`,
+    '',
+  ];
+  if (project.subtitle) {
+    header.push(`> ${project.subtitle}`, '');
+  }
+
+  const targetBoards =
+    scope === 'active'
+      ? project.boards.filter((b) => b.id === project.activeBoardId)
+      : project.boards;
+
+  const sections = targetBoards.map((b) =>
+    generateBoardMarkdown(project, b, includeMermaid)
+  );
+
+  return [...header, ...sections.join('\n---\n\n').split('\n')].join('\n');
+}
+
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mimeType = 'text/plain;charset=utf-8'
+) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function exportBoardAsImage(
+  canvasWrapperEl: HTMLElement,
+  nodes: AppFlowNode[],
+  filenameBase: string,
+  format: 'png' | 'svg',
+  backgroundColor = '#020617'
+): Promise<void> {
+  const viewportEl = canvasWrapperEl.querySelector(
+    '.react-flow__viewport'
+  ) as HTMLElement | null;
+  if (!viewportEl || nodes.length === 0) {
+    throw new Error('書き出し対象のノードが存在しません。');
+  }
+
+  const bounds = getNodesBounds(nodes);
+  const padding = 80;
+  const imageWidth = Math.max(960, Math.min(4200, Math.round(bounds.width + padding * 2)));
+  const imageHeight = Math.max(640, Math.min(4200, Math.round(bounds.height + padding * 2)));
+
+  const viewport = getViewportForBounds(
+    bounds,
+    imageWidth,
+    imageHeight,
+    0.25,
+    1.5,
+    0.1
+  );
+
+  const options = {
+    backgroundColor,
+    width: imageWidth,
+    height: imageHeight,
+    pixelRatio: format === 'png' ? 2 : 1,
+    style: {
+      width: `${imageWidth}px`,
+      height: `${imageHeight}px`,
+      transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+    },
+  };
+
+  const dataUrl =
+    format === 'png'
+      ? await toPng(viewportEl, options)
+      : await toSvg(viewportEl, options);
+
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = `${filenameBase}.${format}`;
+  a.click();
+}
