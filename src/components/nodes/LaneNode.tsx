@@ -77,7 +77,7 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           {linkedCount > 0 && (
             <span
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 border font-medium ${

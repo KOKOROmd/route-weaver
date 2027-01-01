@@ -1,56 +1,9 @@
 import type { AppFlowEdge, AppFlowNode } from '../types/flowchart';
 import { hasLabel, labelAnchor, labelBlock, labelSize, placeLabel } from './edgeLabel';
-import { formatSaveInfo } from './saveInfo';
+import { computeLaneFitRect } from './laneSync';
+import { getNodeDimensions } from './nodeDimensions';
 
-/**
- * ノードの実際の描画サイズ（または内容からの安全な推定サイズ）を取得する。
- * 最小表示（minimized）と通常表示の両方に対応し、重なり判定の基準にする。
- */
-export function getNodeDimensions(node: AppFlowNode): { width: number; height: number } {
-  const { data } = node;
-  if (data.kind === 'lane') {
-    return {
-      width: data.laneWidth ?? (Number(node.style?.width) || 760),
-      height: data.laneHeight ?? (Number(node.style?.height) || 280),
-    };
-  }
-
-  const hasSave = formatSaveInfo(data) !== '';
-  if (data.minimized) {
-    const mw = node.measured?.width;
-    const mh = node.measured?.height;
-    return {
-      width: mw && mw <= 260 ? mw : 240,
-      height: mh && mh <= (hasSave ? 130 : 110) ? mh : (hasSave ? 88 : 68),
-    };
-  }
-
-  // 通常表示の高さ推定（テキスト量・場所/時間バー・カスタム項目・リンクボタンを考慮）
-  let estHeight = 112; // ヘッダー + タイトル + 下部クイックバー
-  estHeight += (data.title.split(/\r\n?|\n/).length - 1) * 19;
-  if (hasSave) estHeight += 30;
-  if (data.location || data.timeLabel || data.seasonOrPhase) {
-    estHeight += 34;
-  }
-  if (data.summary) {
-    const lines = Math.min(3, Math.ceil(data.summary.length / 22));
-    estHeight += lines * 20 + 8;
-  }
-  const nonEmptyCustomCount = Object.values(data.customValues ?? {}).filter(
-    (v) => v !== undefined && v !== '' && v !== false
-  ).length;
-  if (nonEmptyCustomCount > 0) {
-    estHeight += Math.ceil(nonEmptyCustomCount / 2) * 24 + 8;
-  }
-  if (data.linkedBoardId) {
-    estHeight += 40;
-  }
-
-  return {
-    width: Math.max(node.measured?.width ?? 0, 296),
-    height: Math.max(node.measured?.height ?? 0, estHeight),
-  };
-}
+export { getNodeDimensions };
 
 /**
  * ノードの時間軸グループキーを抽出する。
@@ -529,7 +482,8 @@ export function getEdgeLabelRect(edge: AppFlowEdge, nodeMap: NodeMap, edges: App
 }
 
 /**
- * 現在の自由配置を保ったまま、ノード同士の重なり（被り）だけを解消する関数
+ * 現在の自由配置を保ったまま、ノード同士およびリンク済み枠（レーン）同士・
+ * 枠と枠外ノードの重なり（被り）を解消する関数
  */
 export function resolveNodeOverlaps(
   nodes: AppFlowNode[],
@@ -542,14 +496,54 @@ export function resolveNodeOverlaps(
   const bodies = cardNodes.map(n => ({ ...n, position: { ...n.position } }));
   const nodeMap = new Map(bodies.map(n => [n.id, n]));
   const sizes = bodies.map(getNodeDimensions);
+
+  // 自動追従ONのリンク済み枠（レーン）を抽出
+  const linkedLanes = nodes
+    .filter(
+      (n) =>
+        n.data.kind === 'lane' &&
+        n.data.laneAutoFit !== false &&
+        (n.data.laneLinkedNodeIds?.length ?? 0) > 0
+    )
+    .map((lane) => {
+      const seen = new Set<string>();
+      const memberIds: string[] = [];
+      for (const id of lane.data.laneLinkedNodeIds ?? []) {
+        if (!seen.has(id) && nodeMap.has(id)) {
+          seen.add(id);
+          memberIds.push(id);
+        }
+      }
+      return { lane, memberIds, memberSet: new Set(memberIds) };
+    })
+    .filter((entry) => entry.memberIds.length > 0);
+
+  const linkedCardIds = new Set<string>();
+  for (const entry of linkedLanes) {
+    for (const id of entry.memberIds) linkedCardIds.add(id);
+  }
+
+  const hasSharedMember = (a: Set<string>, b: Set<string>) => {
+    for (const id of a) {
+      if (b.has(id)) return true;
+    }
+    return false;
+  };
+
   for (let iter = 0; iter < 300; iter++) {
     const boxes = bodies.map(({ id, position }, i) => ({
       id, position, ...position, w: sizes[i].width, h: sizes[i].height,
     }));
     const byId = new Map(boxes.map(box => [box.id, box]));
+    const edgeLabelEntries: {
+      edge: AppFlowEdge;
+      rect: NonNullable<ReturnType<typeof getEdgeLabelRect>>;
+    }[] = [];
+
     for (const edge of edges) {
       const rect = getEdgeLabelRect(edge, nodeMap, edges);
       if (!rect) continue;
+      edgeLabelEntries.push({ edge, rect });
       const box = byId.get(rect.ownerId)!;
       const right = Math.max(box.x + box.w, rect.x + rect.w);
       const bottom = Math.max(box.y + box.h, rect.y + rect.h);
@@ -560,6 +554,7 @@ export function resolveNodeOverlaps(
     }
     let moved = false;
 
+    // 1. カードノード同士の重なり解消
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i];
@@ -607,15 +602,132 @@ export function resolveNodeOverlaps(
       }
     }
 
+    // 2. リンク済み枠同士、およびリンク済み枠と枠外カードの重なり解消
+    if (linkedLanes.length > 0) {
+      interface GroupBox {
+        kind: 'lane' | 'card';
+        memberIds: string[];
+        memberSet: Set<string>;
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+      }
+
+      const entities: GroupBox[] = [];
+
+      for (const entry of linkedLanes) {
+        const members = entry.memberIds.map((id) => nodeMap.get(id)!);
+        const rect = computeLaneFitRect(entry.lane, members);
+        if (!rect) continue;
+
+        let x = rect.x;
+        let y = rect.y;
+        let right = rect.x + rect.width;
+        let bottom = rect.y + rect.height;
+
+        // 枠内外をつなぐエッジのラベルが枠の外側に飛び出す場合も衝突領域に含める
+        for (const { edge, rect: labelRect } of edgeLabelEntries) {
+          if (!entry.memberSet.has(labelRect.ownerId)) continue;
+          const otherId = labelRect.ownerId === edge.source ? edge.target : edge.source;
+          if (entry.memberSet.has(otherId)) continue;
+          x = Math.min(x, labelRect.x);
+          y = Math.min(y, labelRect.y);
+          right = Math.max(right, labelRect.x + labelRect.w);
+          bottom = Math.max(bottom, labelRect.y + labelRect.h);
+        }
+
+        entities.push({
+          kind: 'lane',
+          memberIds: entry.memberIds,
+          memberSet: entry.memberSet,
+          x,
+          y,
+          w: right - x,
+          h: bottom - y,
+        });
+      }
+
+      for (const box of boxes) {
+        if (linkedCardIds.has(box.id)) continue;
+        entities.push({
+          kind: 'card',
+          memberIds: [box.id],
+          memberSet: new Set([box.id]),
+          x: box.x,
+          y: box.y,
+          w: box.w,
+          h: box.h,
+        });
+      }
+
+      for (let i = 0; i < entities.length; i++) {
+        for (let j = i + 1; j < entities.length; j++) {
+          const a = entities[i];
+          const b = entities[j];
+          // 枠外カード同士は上のステップで処理済み
+          if (a.kind === 'card' && b.kind === 'card') continue;
+          // 同じカードを共有する枠同士は引き離せないためスキップ
+          if (hasSharedMember(a.memberSet, b.memberSet)) continue;
+
+          const acx = a.x + a.w / 2;
+          const acy = a.y + a.h / 2;
+          const bcx = b.x + b.w / 2;
+          const bcy = b.y + b.h / 2;
+
+          let dx = bcx - acx;
+          let dy = bcy - acy;
+
+          if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+            dx = (j - i) * 4;
+            dy = 1;
+          }
+
+          const reqHalfW = (a.w + b.w) / 2 + padding;
+          const reqHalfH = (a.h + b.h) / 2 + padding;
+
+          const overlapX = reqHalfW - Math.abs(dx);
+          const overlapY = reqHalfH - Math.abs(dy);
+
+          if (overlapX > 0 && overlapY > 0) {
+            moved = true;
+            if (overlapX <= overlapY) {
+              const push = overlapX / 2 + 0.5;
+              const sign = dx >= 0 ? 1 : -1;
+              a.x -= sign * push;
+              b.x += sign * push;
+              for (const id of a.memberIds) nodeMap.get(id)!.position.x -= sign * push;
+              for (const id of b.memberIds) nodeMap.get(id)!.position.x += sign * push;
+            } else {
+              const push = overlapY / 2 + 0.5;
+              const sign = dy >= 0 ? 1 : -1;
+              a.y -= sign * push;
+              b.y += sign * push;
+              for (const id of a.memberIds) nodeMap.get(id)!.position.y -= sign * push;
+              for (const id of b.memberIds) nodeMap.get(id)!.position.y += sign * push;
+            }
+          }
+        }
+      }
+    }
+
     if (!moved) {
       if (iter === 0) return nodes;
       break;
     }
   }
 
-  // 左上座標が極端なマイナスに行かないようシフト補正
-  const minX = Math.min(...bodies.map((b) => b.position.x));
-  const minY = Math.min(...bodies.map((b) => b.position.y));
+  // 左上座標が極端なマイナスに行かないようシフト補正（リンク済み枠の左端・上端も考慮）
+  let minX = Math.min(...bodies.map((b) => b.position.x));
+  let minY = Math.min(...bodies.map((b) => b.position.y));
+  for (const entry of linkedLanes) {
+    const members = entry.memberIds.map((id) => nodeMap.get(id)!);
+    const rect = computeLaneFitRect(entry.lane, members);
+    if (rect) {
+      minX = Math.min(minX, rect.x);
+      minY = Math.min(minY, rect.y);
+    }
+  }
   const shiftX = minX < 40 ? 40 - minX : 0;
   const shiftY = minY < 40 ? 40 - minY : 0;
 

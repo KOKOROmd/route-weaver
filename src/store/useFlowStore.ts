@@ -1343,6 +1343,10 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           return { ...n, data };
         });
         const shouldSync =
+          'title' in patch ||
+          'location' in patch ||
+          'timeLabel' in patch ||
+          'seasonOrPhase' in patch ||
           'laneSubtitle' in patch ||
           'laneLinkedNodeIds' in patch ||
           'laneAutoFit' in patch ||

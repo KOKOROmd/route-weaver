@@ -1,5 +1,5 @@
 import type { AppFlowNode } from '../types/flowchart';
-import { getNodeDimensions } from './autoLayout';
+import { getNodeDimensions } from './nodeDimensions';
 
 const LANE_MIN_WIDTH = 260;
 const LANE_MIN_HEIGHT = 160;
@@ -7,6 +7,83 @@ const LANE_PAD_X = 28;
 const LANE_PAD_BOTTOM = 28;
 const LANE_HEADER_HEIGHT_BASE = 64;
 const LANE_HEADER_HEIGHT_WITH_SUBTITLE = 80;
+
+function estimateTextWidth(text: string, fontSize: number): number {
+  let width = 0;
+  for (const ch of text) {
+    const isNarrow = /[\u0000-\u007f\uff61-\uff9f]/.test(ch);
+    width += isNarrow ? fontSize * 0.58 : fontSize;
+  }
+  return width;
+}
+
+/**
+ * 枠の幅・タイトル・サブタイトル・バッジ数からヘッダー折り返しを考慮した
+ * 必要な上端オフセット（ヘッダー高さ＋余白）を算出する。
+ */
+export function computeLaneHeaderOffset(
+  lane: AppFlowNode,
+  laneWidth: number,
+  linkedCount: number
+): number {
+  const hasSubtitle = Boolean(lane.data.laneSubtitle?.trim());
+  const baseOffset = hasSubtitle
+    ? LANE_HEADER_HEIGHT_WITH_SUBTITLE
+    : LANE_HEADER_HEIGHT_BASE;
+
+  const titleText = lane.data.title || '時間軸・ルート枠';
+  const titleWidth = estimateTextWidth(titleText, 14);
+  const subtitleWidth = hasSubtitle
+    ? estimateTextWidth(lane.data.laneSubtitle!.trim(), 11)
+    : 0;
+  const leftWidth = 24 + Math.max(titleWidth, subtitleWidth);
+  const leftHeight = hasSubtitle ? 38 : 22;
+
+  const badgeWidths: number[] = [];
+  if (linkedCount > 0) {
+    const label =
+      lane.data.laneAutoFit !== false
+        ? `自動追従: ${linkedCount}`
+        : `リンク: ${linkedCount}`;
+    badgeWidths.push(estimateTextWidth(label, 11) + 30);
+  }
+  badgeWidths.push(estimateTextWidth('ノードリンク', 11) + 34);
+  if (lane.data.location) {
+    badgeWidths.push(estimateTextWidth(lane.data.location, 11) + 34);
+  }
+  const timeText = [lane.data.seasonOrPhase, lane.data.timeLabel]
+    .filter(Boolean)
+    .join(' / ');
+  if (timeText) {
+    badgeWidths.push(estimateTextWidth(timeText, 11) + 34);
+  }
+
+  const innerWidth = Math.max(180, laneWidth - 32);
+  const rightTotalWidth =
+    badgeWidths.reduce((sum, w) => sum + w, 0) +
+    Math.max(0, badgeWidths.length - 1) * 6;
+
+  if (leftWidth + rightTotalWidth + 8 <= innerWidth) {
+    return baseOffset;
+  }
+
+  // 右側バッジ群が折り返す場合の行数を計算
+  let badgeRows = 1;
+  let rowWidth = 0;
+  for (const bw of badgeWidths) {
+    if (rowWidth > 0 && rowWidth + 6 + bw > innerWidth) {
+      badgeRows++;
+      rowWidth = bw;
+    } else {
+      rowWidth = rowWidth > 0 ? rowWidth + 6 + bw : bw;
+    }
+  }
+
+  const badgesHeight = badgeRows * 24 + Math.max(0, badgeRows - 1) * 6;
+  // py-2 (16) + タイトル部 + gap-2 (8) + バッジ部 + 下線/余白 (26)
+  const wrappedOffset = Math.ceil(16 + leftHeight + 8 + badgesHeight + 26);
+  return Math.max(baseOffset, wrappedOffset);
+}
 
 /**
  * 枠のサイズ計算用にノードの現在描画サイズを取得する。
@@ -57,16 +134,14 @@ export function computeLaneFitRect(
     if (n.position.y + height > maxY) maxY = n.position.y + height;
   }
 
-  const headerOffset = lane.data.laneSubtitle?.trim()
-    ? LANE_HEADER_HEIGHT_WITH_SUBTITLE
-    : LANE_HEADER_HEIGHT_BASE;
-
-  const x = Math.round(minX - LANE_PAD_X);
-  const y = Math.round(minY - headerOffset);
   const width = Math.max(
     LANE_MIN_WIDTH,
     Math.round(maxX - minX + LANE_PAD_X * 2)
   );
+  const headerOffset = computeLaneHeaderOffset(lane, width, linkedNodes.length);
+
+  const x = Math.round(minX - LANE_PAD_X);
+  const y = Math.round(minY - headerOffset);
   const height = Math.max(
     LANE_MIN_HEIGHT,
     Math.round(maxY - minY + headerOffset + LANE_PAD_BOTTOM)
