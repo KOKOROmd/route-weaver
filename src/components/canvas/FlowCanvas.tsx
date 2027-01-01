@@ -15,7 +15,7 @@ import {
   type NodeTypes,
   type EdgeTypes,
 } from '@xyflow/react';
-import { Link2, Layers, X, BoxSelect, PanelRight } from 'lucide-react';
+import { Link2, Unlink, Layers, X, BoxSelect, PanelRight } from 'lucide-react';
 import { FlowCardNode } from '../nodes/FlowCardNode';
 import { LaneNode } from '../nodes/LaneNode';
 import { InteractiveEdge } from '../edges/InteractiveEdge';
@@ -89,6 +89,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
   const setSelectionMode = useFlowStore((s) => s.setSelectionMode);
   const selectAllVisible = useFlowStore((s) => s.selectAllVisible);
   const clearAllSelection = useFlowStore((s) => s.clearAllSelection);
+  const deleteEdge = useFlowStore((s) => s.deleteEdge);
   const syncBoxSelectionEdges = useFlowStore((s) => s.syncBoxSelectionEdges);
   const isBoxSelectingRef = useRef(false);
   const showRight = useFlowStore((s) => s.ui.showRight);
@@ -432,6 +433,46 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
           >
             <X className="h-3 w-3" />
             終了 (Esc)
+          </button>
+        </div>
+      )}
+
+      {/* 接続線選択中のフローティング操作バー（線の上での誤クリック防止） */}
+      {!exporting && !isBoxSelectActive && !connectMode && !laneLinkTargetLaneId && selectedEdges.length >= 1 && selected.length === 0 && (
+        <div
+          className={`pointer-events-auto absolute left-1/2 top-3 z-30 -translate-x-1/2 flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs shadow-xl ${
+            palette.isLight
+              ? 'border-slate-300 bg-white/95 text-slate-800'
+              : 'border-slate-700 bg-slate-900/95 text-slate-100'
+          }`}
+        >
+          <span className="max-w-[200px] truncate font-medium">
+            {selectedEdges.length === 1
+              ? selectedEdges[0].label
+                ? `接続線「${String(selectedEdges[0].label)}」`
+                : '接続線を選択中'
+              : `接続線 ${selectedEdges.length}本を選択中`}
+          </span>
+          <button
+            type="button"
+            onClick={() => deleteEdge(selectedEdges.map((e) => e.id))}
+            title={selectedEdges.length === 1 ? 'この接続線を切り離す' : '選択中の接続線をすべて切り離す'}
+            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-sm hover:bg-rose-500 transition cursor-pointer"
+          >
+            <Unlink className="h-3 w-3" />
+            <span>{selectedEdges.length === 1 ? '切り離す' : `${selectedEdges.length}本を切り離す`}</span>
+          </button>
+          <button
+            type="button"
+            onClick={clearAllSelection}
+            title="選択解除 (Esc)"
+            className={`rounded-full p-0.5 transition cursor-pointer ${
+              palette.isLight
+                ? 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}

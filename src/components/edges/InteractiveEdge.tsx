@@ -7,7 +7,6 @@ import {
   useInternalNode,
   type EdgeProps,
 } from '@xyflow/react';
-import { Unlink } from 'lucide-react';
 import type { AppFlowEdge } from '../../types/flowchart';
 import { useFlowStore } from '../../store/useFlowStore';
 import { ACCENT_COLORS, UI_THEMES, hexToRgba, normalizeHex } from '../../utils/colors';
@@ -36,7 +35,6 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
     if (useFlowStore.getState().editingEdgeId === id) useFlowStore.setState({ editingEdgeId: null });
   };
   const updateEdgeProps = useFlowStore(s => s.updateEdgeProps);
-  const deleteEdge = useFlowStore((s) => s.deleteEdge);
   const setSelectedEdgeId = useFlowStore((s) => s.setSelectedEdgeId);
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const defaults = useFlowStore((s) => s.defaults);
@@ -133,7 +131,7 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
         />
       </g>
 
-      {(labeled || isActive) && (
+      {(labeled || editing) && (
         <EdgeLabelRenderer>
           <div
             style={{
@@ -211,23 +209,6 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
                 )}
                 {String(label)}
               </button>
-            )}
-
-            {isActive && !editing && (
-              <span className={labeled ? 'absolute left-full flex w-max pl-1' : 'flex'}>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    deleteEdge(id);
-                  }}
-                  title="この接続線を切り離す"
-                  className="inline-flex items-center gap-0.5 rounded-full bg-rose-600 px-2 py-0.5 text-[10.5px] font-bold text-white shadow-md hover:bg-rose-500 transition cursor-pointer"
-                >
-                  <Unlink className="h-3 w-3" />
-                  <span>切り離す</span>
-                </button>
-              </span>
             )}
           </div>
         </EdgeLabelRenderer>

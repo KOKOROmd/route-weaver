@@ -2009,7 +2009,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         >
           <div className="font-semibold">素早い操作のコツ</div>
           <div>・<strong>「接続 / 切離」</strong>ボタン（またはカードの🔗）でクリック接続</div>
-          <div>・接続線にマウスを乗せると<strong>「切り離す」</strong>ボタンが出現</div>
+          <div>・接続線をクリックして選択すると上部バー・右パネルから<strong>「切り離す」</strong>が可能</div>
           <div>・<strong>縦整列 / 横整列</strong>で同じ時間軸のノードが同じ行・列に整列</div>
           <div>・<strong>被り解消</strong>で現在の配置のまま重なりだけを整理</div>
         </div>
