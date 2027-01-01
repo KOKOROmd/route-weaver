@@ -1,0 +1,1273 @@
+import { getHiddenNodeIds } from '../utils/spoiler';
+import { normalizeProject } from '../utils/normalizeProject';
+import { create } from 'zustand';
+import {
+  reconnectEdge,
+  type OnNodesChange,
+  type OnEdgesChange,
+  type Connection,
+} from '@xyflow/react';
+import type {
+  AccentColor,
+  AppFlowEdge,
+  AppFlowNode,
+  CustomFieldDefinition,
+  FlowBoard,
+  FlowNodeData,
+  FlowNodeKind,
+  FlowProject,
+  ProjectDomainPreset,
+  UiThemeMode,
+} from '../types/flowchart';
+import {
+  createBlankProject,
+  createSampleGameProject,
+  CUSTOM_FIELD_PRESETS,
+} from '../data/presets';
+import { NODE_KIND_META } from '../utils/colors';
+import { computeAutoLayout, resolveNodeOverlaps } from '../utils/autoLayout';
+
+const STORAGE_KEY = 'routeweaver_projects_v1';
+const ACTIVE_PROJECT_KEY = 'routeweaver_active_project_id_v1';
+const UI_THEME_KEY = 'routeweaver_ui_theme_v1';
+
+interface BoardSnapshot {
+  boardId: string;
+  nodes: AppFlowNode[];
+  edges: AppFlowEdge[];
+}
+
+interface StoredState {
+  projects: FlowProject[];
+  activeProjectId: string;
+  uiTheme: UiThemeMode;
+}
+
+function loadInitialState(): StoredState {
+  let uiTheme: UiThemeMode = 'dark';
+  try {
+    const savedTheme = localStorage.getItem(UI_THEME_KEY) as UiThemeMode | null;
+    if (savedTheme === 'light' || savedTheme === 'paper' || savedTheme === 'dark') {
+      uiTheme = savedTheme;
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const saved: unknown = JSON.parse(raw);
+      const parsed = Array.isArray(saved) ? saved.map(normalizeProject).filter((p) => p !== null) : [];
+      if (parsed.length > 0) {
+        const savedActive = localStorage.getItem(ACTIVE_PROJECT_KEY);
+        const validActive =
+          parsed.find((p) => p.id === savedActive)?.id ?? parsed[0].id;
+        return { projects: parsed, activeProjectId: validActive, uiTheme };
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to parse saved projects:', e);
+  }
+  const sample = createSampleGameProject();
+  return { projects: [sample], activeProjectId: sample.id, uiTheme };
+}
+
+function persistProjects(projects: FlowProject[], activeProjectId: string) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
+    localStorage.setItem(ACTIVE_PROJECT_KEY, activeProjectId);
+  } catch (e) {
+    console.warn('Failed to save projects to localStorage:', e);
+  }
+}
+
+export interface FlowStoreState {
+  projects: FlowProject[];
+  activeProjectId: string;
+  uiTheme: UiThemeMode;
+
+  // UI Selection, Easy Connect Mode & Navigation
+  selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  saveFocus: boolean;
+  toggleSaveFocus: () => void;
+  connectMode: boolean;
+  connectSourceNodeId: string | null;
+  pendingFocusNodeId: string | null;
+  boardHistory: string[];
+
+  // Undo / Redo Stacks (現在のボード単位)
+  past: BoardSnapshot[];
+  future: BoardSnapshot[];
+
+  // Search & Filter
+  searchQuery: string;
+  filterRouteTag: string;
+  filterLocation: string;
+
+  // Getters
+  getActiveProject: () => FlowProject;
+  getActiveBoard: () => FlowBoard;
+
+  // Theme
+  setUiTheme: (theme: UiThemeMode) => void;
+
+  // Project actions
+  switchProject: (projectId: string) => void;
+  createProject: (name: string, preset: ProjectDomainPreset) => void;
+  resetSampleProject: () => void;
+  deleteProject: (projectId: string) => void;
+  updateProjectMeta: (
+    patch: Partial<
+      Pick<
+        FlowProject,
+        | 'name'
+        | 'subtitle'
+        | 'timeAxisLabel'
+        | 'phaseAxisLabel'
+        | 'locationAxisLabel'
+      >
+    >
+  ) => void;
+  importProjectJson: (project: FlowProject) => void;
+
+  // Custom fields actions
+  addCustomField: (field: Omit<CustomFieldDefinition, 'id'>) => void;
+  updateCustomField: (id: string, patch: Partial<CustomFieldDefinition>) => void;
+  removeCustomField: (id: string) => void;
+  applyPresetCustomFields: (preset: ProjectDomainPreset) => void;
+
+  // Board actions
+  setActiveBoard: (boardId: string, focusNodeId?: string, recordHistory?: boolean) => void;
+  goBackBoard: () => void;
+  clearPendingFocus: () => void;
+  addBoard: (params: {
+    name: string;
+    category: string;
+    episodeOrScope?: string;
+    color?: AccentColor;
+  }) => string;
+  duplicateBoard: (boardId: string) => string;
+  updateBoardMeta: (
+    boardId: string,
+    patch: Partial<
+      Pick<
+        FlowBoard,
+        | 'name'
+        | 'category'
+        | 'episodeOrScope'
+        | 'defaultLocation'
+        | 'defaultTimeRange'
+        | 'color'
+        | 'description'
+      >
+    >
+  ) => void;
+  deleteBoard: (boardId: string) => void;
+  moveBoardOrder: (boardId: string, direction: 'up' | 'down') => void;
+
+  // Selection, Connect Mode & Filter
+  syncSelection: () => void;
+  setSelectedNodeId: (id: string | null) => void;
+  setSelectedEdgeId: (id: string | null) => void;
+  setConnectMode: (enabled: boolean) => void;
+  startConnectFromNode: (nodeId: string) => void;
+  handleConnectClickOnNode: (targetNodeId: string) => void;
+  connectNodesDirect: (sourceId: string, targetId: string, label?: string) => void;
+  disconnectBetweenNodes: (nodeA: string, nodeB: string) => void;
+  disconnectAllNodeEdges: (nodeId: string) => void;
+
+  setSearchQuery: (q: string) => void;
+  setFilterRouteTag: (tag: string) => void;
+  setFilterLocation: (loc: string) => void;
+
+  // History
+  pushSnapshot: (coalesceKey?: string) => void;
+  undo: () => void;
+  redo: () => void;
+
+  // Canvas Node & Edge actions
+  onNodesChange: OnNodesChange<AppFlowNode>;
+  onEdgesChange: OnEdgesChange<AppFlowEdge>;
+  onConnect: (connection: Connection) => void;
+  onReconnect: (oldEdge: AppFlowEdge, newConnection: Connection) => void;
+
+  addNode: (
+    kind: FlowNodeKind,
+    position?: { x: number; y: number },
+    overrides?: Partial<FlowNodeData>
+  ) => string;
+  addConnectedChild: (
+    parentNodeId: string,
+    direction: 'down' | 'right',
+    kind?: FlowNodeKind,
+    edgeLabel?: string
+  ) => void;
+  addBranchPair: (parentNodeId: string, direction: 'down' | 'right') => void;
+  addSwimlaneBatch: (params: {
+    titles: string[];
+    orientation: 'horizontal' | 'vertical';
+    color: AccentColor;
+    subtitlePrefix?: string;
+  }) => void;
+  duplicateNode: (nodeId: string | string[]) => void;
+  updateNodeData: (nodeId: string | string[], patch: Partial<FlowNodeData>) => void;
+  setSpoiler: (nodeIds: string[], patch: { branchCollapsed?: boolean; spoilerMasked?: boolean }) => void;
+  toggleNodeMinimized: (nodeId: string) => void;
+  setAllNodesMinimized: (minimized: boolean) => void;
+  updateLaneDimensions: (nodeId: string, width: number, height: number) => void;
+  deleteNode: (nodeId: string | string[]) => void;
+  updateEdgeProps: (
+    edgeId: string,
+    patch: {
+      label?: string;
+      animated?: boolean;
+      dashed?: boolean;
+      color?: AccentColor;
+    }
+  ) => void;
+  deleteEdge: (edgeId: string) => void;
+  autoLayoutActiveBoard: (direction: 'TB' | 'LR') => void;
+  resolveOverlapsActiveBoard: () => void;
+}
+
+const initial = loadInitialState();
+
+export const useFlowStore = create<FlowStoreState>((set, get) => {
+  let lastKey: string | undefined;
+  let lastTime = 0;
+
+  const updateActiveProject = (updater: (proj: FlowProject) => FlowProject) => {
+    set((state) => {
+      const nextProjects = state.projects.map((p) =>
+        p.id === state.activeProjectId
+          ? { ...updater(p), updatedAt: new Date().toISOString() }
+          : p
+      );
+      persistProjects(nextProjects, state.activeProjectId);
+      return { projects: nextProjects };
+    });
+  };
+
+  const updateActiveBoard = (updater: (board: FlowBoard) => FlowBoard) => {
+    updateActiveProject((proj) => ({
+      ...proj,
+      boards: proj.boards.map((b) =>
+        b.id === proj.activeBoardId
+          ? { ...updater(b), updatedAt: new Date().toISOString() }
+          : b
+      ),
+    }));
+  };
+
+  return {
+    projects: initial.projects,
+    activeProjectId: initial.activeProjectId,
+    uiTheme: initial.uiTheme,
+    selectedNodeId: null,
+    selectedEdgeId: null,
+    saveFocus: false,
+    toggleSaveFocus: () => set(s => ({ saveFocus: !s.saveFocus })),
+    connectMode: false,
+    connectSourceNodeId: null,
+    pendingFocusNodeId: null,
+    boardHistory: [],
+    past: [],
+    future: [],
+    searchQuery: '',
+    filterRouteTag: '',
+    filterLocation: '',
+
+    getActiveProject: () => {
+      const state = get();
+      return (
+        state.projects.find((p) => p.id === state.activeProjectId) ??
+        state.projects[0]
+      );
+    },
+
+    getActiveBoard: () => {
+      const proj = get().getActiveProject();
+      return (
+        proj.boards.find((b) => b.id === proj.activeBoardId) ?? proj.boards[0]
+      );
+    },
+
+    setUiTheme: (theme) => {
+      try {
+        localStorage.setItem(UI_THEME_KEY, theme);
+      } catch {
+        // ignore
+      }
+      set({ uiTheme: theme });
+    },
+
+    switchProject: (projectId) => {
+      set((state) => {
+        if (!state.projects.some((p) => p.id === projectId)) return state;
+        persistProjects(state.projects, projectId);
+        return {
+          activeProjectId: projectId,
+          selectedNodeId: null,
+          selectedEdgeId: null,
+          connectMode: false,
+          connectSourceNodeId: null,
+          pendingFocusNodeId: null,
+          boardHistory: [],
+          past: [],
+          future: [],
+          searchQuery: '',
+          filterRouteTag: '',
+          filterLocation: '',
+        };
+      });
+    },
+
+    createProject: (name, preset) => {
+      const newProj = createBlankProject(name, preset);
+      set((state) => {
+        const next = [...state.projects, newProj];
+        persistProjects(next, newProj.id);
+        return {
+          projects: next,
+          activeProjectId: newProj.id,
+          selectedNodeId: null,
+          selectedEdgeId: null,
+          connectMode: false,
+          connectSourceNodeId: null,
+          boardHistory: [],
+          past: [],
+          future: [],
+        };
+      });
+    },
+
+    resetSampleProject: () => {
+      const sample = createSampleGameProject();
+      sample.id = `proj_sample_${Date.now()}`;
+      set((state) => {
+        const next = [...state.projects, sample];
+        persistProjects(next, sample.id);
+        return {
+          projects: next,
+          activeProjectId: sample.id,
+          selectedNodeId: null,
+          selectedEdgeId: null,
+          connectMode: false,
+          connectSourceNodeId: null,
+          boardHistory: [],
+          past: [],
+          future: [],
+        };
+      });
+    },
+
+    deleteProject: (projectId) => {
+      set((state) => {
+        if (state.projects.length <= 1) return state;
+        const next = state.projects.filter((p) => p.id !== projectId);
+        const nextActive =
+          state.activeProjectId === projectId ? next[0].id : state.activeProjectId;
+        persistProjects(next, nextActive);
+        return {
+          projects: next,
+          activeProjectId: nextActive,
+          selectedNodeId: null,
+          selectedEdgeId: null,
+          connectMode: false,
+          connectSourceNodeId: null,
+          boardHistory: [],
+          past: [],
+          future: [],
+        };
+      });
+    },
+
+    updateProjectMeta: (patch) => {
+      updateActiveProject((proj) => ({ ...proj, ...patch }));
+    },
+
+    importProjectJson: (project) => {
+      const imported: FlowProject = {
+        ...project,
+        id: `proj_import_${Date.now()}`,
+        updatedAt: new Date().toISOString(),
+      };
+      set((state) => {
+        const next = [...state.projects, imported];
+        persistProjects(next, imported.id);
+        return {
+          projects: next,
+          activeProjectId: imported.id,
+          selectedNodeId: null,
+          selectedEdgeId: null,
+          connectMode: false,
+          connectSourceNodeId: null,
+          boardHistory: [],
+          past: [],
+          future: [],
+        };
+      });
+    },
+
+    addCustomField: (field) => {
+      const newField: CustomFieldDefinition = {
+        ...field,
+        id: `cf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      };
+      updateActiveProject((proj) => ({
+        ...proj,
+        customFields: [...proj.customFields, newField],
+      }));
+    },
+
+    updateCustomField: (id, patch) => {
+      updateActiveProject((proj) => ({
+        ...proj,
+        customFields: proj.customFields.map((f) =>
+          f.id === id ? { ...f, ...patch } : f
+        ),
+      }));
+    },
+
+    removeCustomField: (id) => {
+      updateActiveProject((proj) => ({
+        ...proj,
+        customFields: proj.customFields.filter((f) => f.id !== id),
+      }));
+    },
+
+    applyPresetCustomFields: (preset) => {
+      const meta = CUSTOM_FIELD_PRESETS[preset];
+      updateActiveProject((proj) => {
+        const existingNames = new Set(proj.customFields.map((f) => f.name));
+        const additions = meta.fields
+          .filter((f) => !existingNames.has(f.name))
+          .map((f) => ({
+            ...f,
+            id: `cf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          }));
+        return {
+          ...proj,
+          preset,
+          timeAxisLabel: meta.timeAxisLabel,
+          phaseAxisLabel: meta.phaseAxisLabel,
+          locationAxisLabel: meta.locationAxisLabel,
+          customFields: [...proj.customFields, ...additions],
+        };
+      });
+    },
+
+    setActiveBoard: (boardId, focusNodeId, recordHistory = true) => {
+      const proj = get().getActiveProject();
+      if (!proj.boards.some((b) => b.id === boardId)) return;
+      const prevBoardId = proj.activeBoardId;
+
+      updateActiveProject((p) => ({ ...p, activeBoardId: boardId }));
+      set((state) => ({
+        selectedNodeId: focusNodeId ?? null,
+        selectedEdgeId: null,
+        connectMode: false,
+        connectSourceNodeId: null,
+        pendingFocusNodeId: focusNodeId ?? null,
+        boardHistory:
+          recordHistory && prevBoardId !== boardId
+            ? [...state.boardHistory.slice(-15), prevBoardId]
+            : state.boardHistory,
+        past: prevBoardId === boardId ? state.past : [],
+        future: prevBoardId === boardId ? state.future : [],
+      }));
+    },
+
+    goBackBoard: () => {
+      const { boardHistory } = get();
+      if (boardHistory.length === 0) return;
+      const prevBoardId = boardHistory[boardHistory.length - 1];
+      set({ boardHistory: boardHistory.slice(0, -1) });
+      get().setActiveBoard(prevBoardId, undefined, false);
+    },
+
+    clearPendingFocus: () => set({ pendingFocusNodeId: null }),
+
+    addBoard: ({ name, category, episodeOrScope = '', color = 'indigo' }) => {
+      const id = `board_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const now = new Date().toISOString();
+      const firstNodeId = `node_${Date.now()}`;
+      const newBoard: FlowBoard = {
+        id,
+        name: name.trim() || '新規ルート / フロー',
+        category: category.trim() || '個別ルート',
+        episodeOrScope,
+        defaultLocation: '',
+        defaultTimeRange: '',
+        color,
+        description: '',
+        updatedAt: now,
+        nodes: [
+          {
+            id: firstNodeId,
+            type: 'flowCard',
+            position: { x: 140, y: 120 },
+            data: {
+              kind: 'start',
+              title: `${name.trim() || '新規ルート'} 開始`,
+              summary: '',
+              location: '',
+              timeLabel: 'Turn 1',
+              seasonOrPhase: episodeOrScope,
+              routeTag: name.trim(),
+              color,
+              customValues: {},
+            },
+          },
+        ],
+        edges: [],
+      };
+      updateActiveProject((proj) => ({
+        ...proj,
+        boards: [...proj.boards, newBoard],
+        activeBoardId: id,
+      }));
+      set({
+        selectedNodeId: firstNodeId,
+        selectedEdgeId: null,
+        connectSourceNodeId: null,
+        past: [],
+        future: [],
+      });
+      return id;
+    },
+
+    duplicateBoard: (boardId) => {
+      const proj = get().getActiveProject();
+      const target = proj.boards.find((b) => b.id === boardId);
+      if (!target) return boardId;
+
+      const newId = `board_${Date.now()}`;
+      const idMap = new Map<string, string>();
+      target.nodes.forEach((n, idx) => {
+        idMap.set(n.id, `node_${Date.now()}_${idx}`);
+      });
+
+      const clonedNodes: AppFlowNode[] = target.nodes.map((n) => ({
+        ...n,
+        id: idMap.get(n.id)!,
+        selected: false,
+        data: {
+          ...n.data,
+          customValues: { ...n.data.customValues },
+        },
+      }));
+
+      const clonedEdges: AppFlowEdge[] = target.edges.map((e, idx) => ({
+        ...e,
+        id: `edge_${Date.now()}_${idx}`,
+        source: idMap.get(e.source) ?? e.source,
+        target: idMap.get(e.target) ?? e.target,
+        selected: false,
+      }));
+
+      const copy: FlowBoard = {
+        ...target,
+        id: newId,
+        name: `${target.name}（複製）`,
+        nodes: clonedNodes,
+        edges: clonedEdges,
+        updatedAt: new Date().toISOString(),
+      };
+
+      updateActiveProject((p) => ({
+        ...p,
+        boards: [...p.boards, copy],
+        activeBoardId: newId,
+      }));
+      set({ selectedNodeId: null, selectedEdgeId: null, past: [], future: [] });
+      return newId;
+    },
+
+    updateBoardMeta: (boardId, patch) => {
+      updateActiveProject((proj) => ({
+        ...proj,
+        boards: proj.boards.map((b) =>
+          b.id === boardId
+            ? { ...b, ...patch, updatedAt: new Date().toISOString() }
+            : b
+        ),
+      }));
+    },
+
+    deleteBoard: (boardId) => {
+      const proj = get().getActiveProject();
+      if (proj.boards.length <= 1) return;
+      const remaining = proj.boards.filter((b) => b.id !== boardId);
+      const nextActive =
+        proj.activeBoardId === boardId ? remaining[0].id : proj.activeBoardId;
+      updateActiveProject((p) => ({
+        ...p,
+        boards: remaining,
+        activeBoardId: nextActive,
+      }));
+      set((state) => ({
+        selectedNodeId: null, selectedEdgeId: null, past: [], future: [],
+        boardHistory: state.boardHistory.filter((id) => id !== boardId),
+      }));
+    },
+
+    moveBoardOrder: (boardId, direction) => {
+      updateActiveProject((proj) => {
+        const idx = proj.boards.findIndex((b) => b.id === boardId);
+        if (idx === -1) return proj;
+        const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (swapIdx < 0 || swapIdx >= proj.boards.length) return proj;
+        const nextBoards = [...proj.boards];
+        [nextBoards[idx], nextBoards[swapIdx]] = [
+          nextBoards[swapIdx],
+          nextBoards[idx],
+        ];
+        return { ...proj, boards: nextBoards };
+      });
+    },
+
+    syncSelection: () => {
+      const board = get().getActiveBoard();
+      const hidden = getHiddenNodeIds(board.nodes, board.edges);
+      if (hidden.size) {
+        const hiddenEdges = new Set(board.edges.filter(e => hidden.has(e.source) || hidden.has(e.target)).map(e => e.id));
+        const { selectedNodeId, selectedEdgeId, connectSourceNodeId } = get();
+        if (selectedNodeId !== null && hidden.has(selectedNodeId)) set({ selectedNodeId: null });
+        if (selectedEdgeId !== null && hiddenEdges.has(selectedEdgeId)) set({ selectedEdgeId: null });
+        if (connectSourceNodeId !== null && hidden.has(connectSourceNodeId)) set({ connectSourceNodeId: null });
+        if (board.nodes.some(n => n.selected && hidden.has(n.id)) ||
+            board.edges.some(e => e.selected && hiddenEdges.has(e.id))) {
+          updateActiveBoard(b => ({
+            ...b,
+            nodes: b.nodes.map(n => n.selected && hidden.has(n.id) ? { ...n, selected: false } : n),
+            edges: b.edges.map(e => e.selected && hiddenEdges.has(e.id) ? { ...e, selected: false } : e),
+          }));
+        }
+      }
+      const { selectedNodeId, selectedEdgeId } = get();
+      const item = selectedNodeId !== null
+        ? board.nodes.find((node) => node.id === selectedNodeId)
+        : board.edges.find((edge) => edge.id === selectedEdgeId);
+      if (!item || item.selected) return;
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => ({ ...n, selected: n.id === selectedNodeId })),
+        edges: b.edges.map((e) => ({ ...e, selected: e.id === selectedEdgeId })),
+      }));
+    },
+
+    setSelectedNodeId: (id) =>
+      set({ selectedNodeId: id, selectedEdgeId: id ? null : get().selectedEdgeId }),
+    setSelectedEdgeId: (id) =>
+      set({ selectedEdgeId: id, selectedNodeId: id ? null : get().selectedNodeId }),
+
+    setConnectMode: (enabled) =>
+      set({
+        connectMode: enabled,
+        connectSourceNodeId: enabled ? get().selectedNodeId : null,
+      }),
+
+    startConnectFromNode: (nodeId) =>
+      set((state) => {
+        // すでに同じノードが起点なら解除
+        if (state.connectMode && state.connectSourceNodeId === nodeId) {
+          return { connectMode: false, connectSourceNodeId: null };
+        }
+        return {
+          connectMode: true,
+          connectSourceNodeId: nodeId,
+          selectedNodeId: nodeId,
+          selectedEdgeId: null,
+        };
+      }),
+
+    handleConnectClickOnNode: (targetNodeId) => {
+      const { connectSourceNodeId } = get();
+      const board = get().getActiveBoard();
+      const targetNode = board.nodes.find((n) => n.id === targetNodeId);
+      if (!targetNode || targetNode.data.kind === 'lane') return;
+
+      // 起点がまだ選ばれていない場合は起点に設定
+      if (!connectSourceNodeId || !board.nodes.some(
+        (n) => n.id === connectSourceNodeId && n.data.kind !== 'lane'
+      )) {
+        set({ connectSourceNodeId: targetNodeId, selectedNodeId: targetNodeId, selectedEdgeId: null });
+        return;
+      }
+
+      // 同じノードをクリックした場合は起点を解除して別ノードを選び直せるようにする
+      if (connectSourceNodeId === targetNodeId) {
+        set({ connectSourceNodeId: null });
+        return;
+      }
+
+      get().connectNodesDirect(connectSourceNodeId, targetNodeId);
+    },
+
+    connectNodesDirect: (sourceId, targetId, label = '') => {
+      if (sourceId === targetId) return;
+      const board = get().getActiveBoard();
+      if (![sourceId, targetId].every((id) =>
+        board.nodes.some((n) => n.id === id && n.data.kind !== 'lane')
+      )) return;
+
+      get().pushSnapshot();
+      const newEdge: AppFlowEdge = {
+        id: `e_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        source: sourceId,
+        target: targetId,
+        type: 'interactive',
+        label,
+      };
+      updateActiveBoard((b) => ({
+        ...b,
+        edges: [...b.edges, newEdge],
+      }));
+    },
+
+    disconnectBetweenNodes: (nodeA, nodeB) => {
+      get().pushSnapshot();
+      updateActiveBoard((b) => ({
+        ...b,
+        edges: b.edges.filter(
+          (e) =>
+            !(
+              (e.source === nodeA && e.target === nodeB) ||
+              (e.source === nodeB && e.target === nodeA)
+            )
+        ),
+      }));
+    },
+
+    disconnectAllNodeEdges: (nodeId) => {
+      const board = get().getActiveBoard();
+      const hasEdges = board.edges.some(
+        (e) => e.source === nodeId || e.target === nodeId
+      );
+      if (!hasEdges) return;
+      get().pushSnapshot();
+      updateActiveBoard((b) => ({
+        ...b,
+        edges: b.edges.filter(
+          (e) => e.source !== nodeId && e.target !== nodeId
+        ),
+      }));
+    },
+
+    setSearchQuery: (q) => set({ searchQuery: q }),
+    setFilterRouteTag: (tag) => set({ filterRouteTag: tag }),
+    setFilterLocation: (loc) => set({ filterLocation: loc }),
+
+    pushSnapshot: (coalesceKey) => {
+      const now = Date.now();
+      const merge = coalesceKey !== undefined && coalesceKey === lastKey &&
+        now - lastTime < 1000 && get().past.length > 0;
+      lastKey = coalesceKey;
+      lastTime = now;
+      if (merge) return;
+
+      const board = get().getActiveBoard();
+      const snap: BoardSnapshot = {
+        boardId: board.id,
+        nodes: JSON.parse(JSON.stringify(board.nodes)),
+        edges: JSON.parse(JSON.stringify(board.edges)),
+      };
+      set((state) => ({
+        past: [...state.past.slice(-29), snap],
+        future: [],
+      }));
+    },
+
+    undo: () => {
+      lastKey = undefined;
+      const { past, future } = get();
+      const board = get().getActiveBoard();
+      const validPast = past.filter((s) => s.boardId === board.id);
+      if (validPast.length === 0) return;
+
+      const previous = validPast[validPast.length - 1];
+      const currentSnap: BoardSnapshot = {
+        boardId: board.id,
+        nodes: JSON.parse(JSON.stringify(board.nodes)),
+        edges: JSON.parse(JSON.stringify(board.edges)),
+      };
+
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: previous.nodes,
+        edges: previous.edges,
+      }));
+
+      set({
+        past: validPast.slice(0, -1),
+        future: [currentSnap, ...future.slice(0, 29)],
+        selectedNodeId: null,
+        selectedEdgeId: null,
+      });
+    },
+
+    redo: () => {
+      lastKey = undefined;
+      const { past, future } = get();
+      const board = get().getActiveBoard();
+      const validFuture = future.filter((s) => s.boardId === board.id);
+      if (validFuture.length === 0) return;
+
+      const nextSnap = validFuture[0];
+      const currentSnap: BoardSnapshot = {
+        boardId: board.id,
+        nodes: JSON.parse(JSON.stringify(board.nodes)),
+        edges: JSON.parse(JSON.stringify(board.edges)),
+      };
+
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: nextSnap.nodes,
+        edges: nextSnap.edges,
+      }));
+
+      set({
+        past: [...past.slice(-29), currentSnap],
+        future: validFuture.slice(1),
+        selectedNodeId: null,
+        selectedEdgeId: null,
+      });
+    },
+
+    onNodesChange: (changes) => {
+      updateActiveBoard((board) => ({
+        ...board,
+        nodes: changes.applyTo(board.nodes),
+      }));
+    },
+
+    onEdgesChange: (changes) => {
+      updateActiveBoard((board) => ({
+        ...board,
+        edges: changes.applyTo(board.edges),
+      }));
+    },
+
+    onConnect: (connection) => {
+      if (!connection.source || !connection.target) return;
+      if (connection.source === connection.target) return;
+      get().pushSnapshot();
+      updateActiveBoard((board) => ({
+        ...board,
+        edges: [...board.edges, {
+          id: `e_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          source: connection.source,
+          target: connection.target,
+          ...(connection.sourceHandle && { sourceHandle: connection.sourceHandle }),
+          ...(connection.targetHandle && { targetHandle: connection.targetHandle }),
+          type: 'interactive',
+          label: '',
+        }],
+      }));
+    },
+
+    onReconnect: (oldEdge, newConnection) => {
+      if (!newConnection.source || !newConnection.target || newConnection.source === newConnection.target) return;
+      get().pushSnapshot();
+      updateActiveBoard((board) => ({
+        ...board,
+        edges: reconnectEdge(oldEdge, newConnection, board.edges, { shouldReplaceId: false }),
+      }));
+    },
+
+    addNode: (kind, position, overrides = {}) => {
+      get().pushSnapshot();
+      const board = get().getActiveBoard();
+      const meta = NODE_KIND_META[kind];
+      const id = `node_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const defaultPos = position ?? {
+        x: 160 + ((board.nodes.length * 45) % 320),
+        y: 120 + ((board.nodes.length * 40) % 260),
+      };
+
+      const isLane = kind === 'lane';
+      const laneW = overrides.laneWidth ?? 760;
+      const laneH = overrides.laneHeight ?? 280;
+
+      const newNode: AppFlowNode = {
+        id,
+        type: isLane ? 'laneNode' : 'flowCard',
+        position: defaultPos,
+        ...(isLane
+          ? { zIndex: -10, style: { width: laneW, height: laneH } }
+          : {}),
+        data: {
+          kind,
+          title:
+            overrides.title ??
+            (isLane ? '新規レーン（時間・ルート枠）' : `新規${meta.label.split(' ')[0]}`),
+          summary: overrides.summary ?? '',
+          location: overrides.location ?? board.defaultLocation ?? '',
+          timeLabel: overrides.timeLabel ?? '',
+          seasonOrPhase: overrides.seasonOrPhase ?? board.episodeOrScope ?? '',
+          routeTag: overrides.routeTag ?? (isLane ? '' : board.category),
+          color: overrides.color ?? meta.defaultColor,
+          minimized: overrides.minimized ?? false,
+          linkedBoardId: overrides.linkedBoardId,
+          linkedNodeId: overrides.linkedNodeId,
+          laneWidth: isLane ? laneW : undefined,
+          laneHeight: isLane ? laneH : undefined,
+          laneSubtitle: overrides.laneSubtitle ?? '',
+          customValues: overrides.customValues ?? {},
+        },
+      };
+
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: isLane ? [newNode, ...b.nodes] : [...b.nodes, newNode],
+      }));
+      set({ selectedNodeId: id, selectedEdgeId: null });
+      return id;
+    },
+
+    addConnectedChild: (parentNodeId, direction, kind = 'scene', edgeLabel = '') => {
+      const board = get().getActiveBoard();
+      const parent = board.nodes.find((n) => n.id === parentNodeId);
+      if (!parent) return;
+
+      const existingOutCount = board.edges.filter(
+        (e) => e.source === parentNodeId
+      ).length;
+
+      const pos =
+        direction === 'down'
+          ? {
+              x: parent.position.x + existingOutCount * 330,
+              y: parent.position.y + 240,
+            }
+          : {
+              x: parent.position.x + 360,
+              y: parent.position.y + existingOutCount * 210,
+            };
+
+      const childId = get().addNode(kind, pos, {
+        location: parent.data.location,
+        seasonOrPhase: parent.data.seasonOrPhase,
+        routeTag: parent.data.routeTag,
+        minimized: parent.data.minimized,
+        color: kind === 'scene' ? parent.data.color : NODE_KIND_META[kind].defaultColor,
+      });
+
+      const newEdge: AppFlowEdge = {
+        id: `e_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        source: parentNodeId,
+        target: childId,
+        type: 'interactive',
+        label: edgeLabel,
+      };
+
+      updateActiveBoard((b) => ({
+        ...b,
+        edges: [...b.edges, newEdge],
+      }));
+    },
+
+    addBranchPair: (parentNodeId, direction) => {
+      const board = get().getActiveBoard();
+      const parent = board.nodes.find((n) => n.id === parentNodeId);
+      if (!parent) return;
+
+      get().pushSnapshot();
+
+      const posA =
+        direction === 'down'
+          ? { x: Math.max(40, parent.position.x - 190), y: parent.position.y + 250 }
+          : { x: parent.position.x + 370, y: Math.max(40, parent.position.y - 125) };
+
+      const posB =
+        direction === 'down'
+          ? { x: parent.position.x + 190, y: parent.position.y + 250 }
+          : { x: parent.position.x + 370, y: parent.position.y + 125 };
+
+      const idA = `node_${Date.now()}_a`;
+      const idB = `node_${Date.now()}_b`;
+
+      const makeChild = (
+        id: string,
+        title: string,
+        pos: { x: number; y: number },
+        color: AccentColor
+      ): AppFlowNode => ({
+        id,
+        type: 'flowCard',
+        position: pos,
+        data: {
+          kind: 'scene',
+          title,
+          summary: '',
+          location: parent.data.location,
+          timeLabel: parent.data.timeLabel,
+          seasonOrPhase: parent.data.seasonOrPhase,
+          routeTag: parent.data.routeTag,
+          minimized: parent.data.minimized,
+          color,
+          customValues: {},
+        },
+      });
+
+      const nodeA = makeChild(idA, '分岐Aの展開', posA, 'sky');
+      const nodeB = makeChild(idB, '分岐Bの展開', posB, 'emerald');
+
+      const edgeA: AppFlowEdge = {
+        id: `e_${Date.now()}_ea`,
+        source: parentNodeId,
+        target: idA,
+        type: 'interactive',
+        label: '選択肢A',
+        animated: true,
+      };
+      const edgeB: AppFlowEdge = {
+        id: `e_${Date.now()}_eb`,
+        source: parentNodeId,
+        target: idB,
+        type: 'interactive',
+        label: '選択肢B',
+        animated: true,
+      };
+
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: [...b.nodes, nodeA, nodeB],
+        edges: [...b.edges, edgeA, edgeB],
+      }));
+      set({ selectedNodeId: idA, selectedEdgeId: null });
+    },
+
+    addSwimlaneBatch: ({ titles, orientation, color, subtitlePrefix = '' }) => {
+      const cleanTitles = titles.map((t) => t.trim()).filter(Boolean);
+      if (cleanTitles.length === 0) return;
+
+      get().pushSnapshot();
+      const palette: AccentColor[] = [
+        color,
+        'sky',
+        'emerald',
+        'amber',
+        'violet',
+        'rose',
+        'teal',
+        'indigo',
+      ];
+
+      const newLanes: AppFlowNode[] = cleanTitles.map((title, idx) => {
+        const isHorizontalRows = orientation === 'horizontal';
+        const w = isHorizontalRows ? 960 : 340;
+        const h = isHorizontalRows ? 260 : 720;
+        const pos = isHorizontalRows
+          ? { x: 40, y: 40 + idx * (h + 24) }
+          : { x: 40 + idx * (w + 24), y: 40 };
+
+        const laneColor = palette[idx % palette.length];
+        return {
+          id: `lane_${Date.now()}_${idx}`,
+          type: 'laneNode',
+          position: pos,
+          zIndex: -10,
+          style: { width: w, height: h },
+          data: {
+            kind: 'lane',
+            title,
+            laneSubtitle: subtitlePrefix ? `${subtitlePrefix} #${idx + 1}` : '',
+            summary: '',
+            location: '',
+            timeLabel: title,
+            seasonOrPhase: '',
+            routeTag: '',
+            color: laneColor,
+            laneWidth: w,
+            laneHeight: h,
+            customValues: {},
+          },
+        };
+      });
+
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: [...newLanes, ...b.nodes],
+      }));
+    },
+
+    duplicateNode: (nodeId) => {
+      const board = get().getActiveBoard();
+      const bulk = Array.isArray(nodeId);
+      const ids = new Set(bulk ? nodeId : [nodeId]);
+      const originals = board.nodes.filter(n => ids.has(n.id));
+      if (!originals.length) return;
+
+      get().pushSnapshot();
+      const stamp = Date.now();
+      const copies = originals.map((orig, i) => ({
+        ...orig,
+        id: `node_${stamp}_copy_${i}`,
+        selected: bulk,
+        position: { x: orig.position.x + 40, y: orig.position.y + 40 },
+        data: {
+          ...orig.data,
+          title: `${orig.data.title}（コピー）`,
+          customValues: { ...orig.data.customValues },
+        },
+      }));
+
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: [
+          ...copies.filter(n => n.data.kind === 'lane'),
+          ...b.nodes.map(n => n.selected ? { ...n, selected: false } : n),
+          ...copies.filter(n => n.data.kind !== 'lane'),
+        ],
+        edges: b.edges.map(e => e.selected ? { ...e, selected: false } : e),
+      }));
+      set({ selectedNodeId: bulk ? null : copies[0].id, selectedEdgeId: null });
+    },
+
+    updateNodeData: (nodeId, patch) => {
+      const ids = new Set(Array.isArray(nodeId) ? nodeId : [nodeId]);
+      const key = JSON.stringify([[...ids], Object.keys(patch), Object.keys(patch.customValues ?? {})]);
+      get().pushSnapshot(`node:${key}`);
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (!ids.has(n.id)) return n;
+          const data = { ...n.data, ...patch };
+          if (patch.customValues) data.customValues = { ...n.data.customValues, ...patch.customValues };
+          return { ...n, data };
+        }),
+      }));
+    },
+
+    setSpoiler: (nodeIds, patch) => {
+      const ids = new Set(nodeIds);
+      const board = get().getActiveBoard();
+      const nodes = board.nodes.map(n => {
+        if (!ids.has(n.id) || n.data.kind === 'lane') return n;
+        const data = { ...n.data };
+        let changed = false;
+        for (const key of ['branchCollapsed', 'spoilerMasked'] as const) {
+          if (patch[key] === undefined || Boolean(data[key]) === patch[key]) continue;
+          changed = true;
+          if (patch[key]) data[key] = true;
+          else delete data[key];
+        }
+        return changed ? { ...n, data } : n;
+      });
+      if (nodes.every((n, i) => n === board.nodes[i])) return;
+      get().pushSnapshot();
+      updateActiveBoard(b => ({ ...b, nodes }));
+    },
+
+    toggleNodeMinimized: (nodeId) => {
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) =>
+          n.id === nodeId && n.data.kind !== 'lane'
+            ? { ...n, data: { ...n.data, minimized: !n.data.minimized } }
+            : n
+        ),
+      }));
+    },
+
+    setAllNodesMinimized: (minimized) => {
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) =>
+          n.data.kind !== 'lane'
+            ? { ...n, data: { ...n.data, minimized } }
+            : n
+        ),
+      }));
+    },
+
+    updateLaneDimensions: (nodeId, width, height) => {
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                style: { ...n.style, width, height },
+                data: { ...n.data, laneWidth: width, laneHeight: height },
+              }
+            : n
+        ),
+      }));
+    },
+
+    deleteNode: (nodeId) => {
+      const ids = new Set(Array.isArray(nodeId) ? nodeId : [nodeId]);
+      get().pushSnapshot();
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.filter((n) => !ids.has(n.id)),
+        edges: b.edges.filter(
+          (e) => !ids.has(e.source) && !ids.has(e.target)
+        ),
+      }));
+      set((state) => ({
+        selectedNodeId: state.selectedNodeId && ids.has(state.selectedNodeId) ? null : state.selectedNodeId,
+        connectSourceNodeId:
+          state.connectSourceNodeId && ids.has(state.connectSourceNodeId) ? null : state.connectSourceNodeId,
+      }));
+    },
+
+    updateEdgeProps: (edgeId, patch) => {
+      get().pushSnapshot(`edge:${edgeId}:${Object.keys(patch).join(',')}`);
+      updateActiveBoard((b) => ({
+        ...b,
+        edges: b.edges.map((e) => {
+          if (e.id !== edgeId) return e;
+          const nextData = { ...(e.data ?? {}) };
+          if (patch.color !== undefined) nextData.color = patch.color;
+          if (patch.dashed !== undefined) nextData.dashed = patch.dashed;
+
+          return {
+            ...e,
+            label: patch.label !== undefined ? patch.label : e.label,
+            animated: patch.animated !== undefined ? patch.animated : e.animated,
+            data: nextData,
+            style: {
+              ...e.style,
+              strokeDasharray:
+                (patch.dashed ?? nextData.dashed) ? '6 4' : undefined,
+            },
+          };
+        }),
+      }));
+    },
+
+    deleteEdge: (edgeId) => {
+      get().pushSnapshot();
+      updateActiveBoard((b) => ({
+        ...b,
+        edges: b.edges.filter((e) => e.id !== edgeId),
+      }));
+      if (get().selectedEdgeId === edgeId) {
+        set({ selectedEdgeId: null });
+      }
+    },
+
+    autoLayoutActiveBoard: (direction) => {
+      get().pushSnapshot();
+      updateActiveBoard((b) => {
+        const edges = b.edges.map(({ sourceHandle, targetHandle, ...edge }) => edge);
+        return { ...b, edges, nodes: computeAutoLayout(b.nodes, edges, direction) };
+      });
+    },
+
+    resolveOverlapsActiveBoard: () => {
+      get().pushSnapshot();
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: resolveNodeOverlaps(b.nodes, b.edges),
+      }));
+    },
+  };
+});
