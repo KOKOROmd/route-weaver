@@ -1,5 +1,9 @@
 const shortcuts = [
   ['Ctrl / Cmd + K', '横断検索'],
+  ['Ctrl / Cmd + A', '表示中の全ノードを選択'],
+  ['S', '範囲選択モードの ON / OFF'],
+  ['Shift + ドラッグ', '範囲選択（囲んで複数選択）'],
+  ['Ctrl / Shift + クリック', '選択を追加・解除'],
   ['Ctrl / Cmd + Z', '元に戻す'],
   ['Ctrl / Cmd + Y', 'やり直す'],
   ['Delete', '選択を削除'],
@@ -12,7 +16,7 @@ const shortcuts = [
   ['N / Shift + N', '下 / 右に子を追加'],
   ['B / Shift + B', '下 / 右に分岐を追加'],
   ['?', 'この一覧を開閉'],
-  ['Escape', '一覧を閉じる'],
+  ['Escape', 'モード終了 / 選択解除 / 一覧を閉じる'],
 ];
 
 export function ShortcutHelp({ onClose }: { onClose: () => void }) {

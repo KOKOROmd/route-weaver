@@ -44,8 +44,10 @@ export function ContextMenu({ menu, selected, close }: {
         {item('接続開始', () => s.startConnectFromNode(id))}
       </>}
       {(type === 'node' || type === 'selection') && <>
+        {type === 'selection' && item('枠で囲む', () => s.wrapInLane(selected))}
         {item('複製', () => s.duplicateNode(ids))}
         {item('コピー', () => s.copyNodes(typeof ids === 'string' ? [ids] : ids))}
+        {type === 'selection' && item('選択解除', () => s.clearAllSelection())}
         {item('削除', () => s.deleteNode(ids))}
       </>}
       {type === 'edge' && <>

@@ -133,11 +133,22 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const boards = useMemo(() => project.boards.map(applySpoilers), [project.boards]);
   const visibleBoard = boards.find(b => b.id === board.id)!;
   const selectedNodes = visibleBoard.nodes.filter(n => n.selected);
+  const selectedEdges = visibleBoard.edges.filter(e => e.selected);
+  const selectedNodeIdSet = useMemo(() => new Set(selectedNodes.map(n => n.id)), [selectedNodes]);
+  const containedEdges = useMemo(
+    () =>
+      selectedNodes.length >= 2
+        ? visibleBoard.edges.filter(
+            (e) => selectedNodeIdSet.has(e.source) && selectedNodeIdSet.has(e.target)
+          )
+        : [],
+    [selectedNodes.length, visibleBoard.edges, selectedNodeIdSet]
+  );
   const selectedNode = selectedNodes[0] ?? visibleBoard.nodes.find(n => n.id === selectedNodeId);
 
   const selectedEdge = useMemo(
-    () => visibleBoard.edges.find((e) => e.id === selectedEdgeId) ?? null,
-    [visibleBoard.edges, selectedEdgeId]
+    () => selectedEdges[0] ?? visibleBoard.edges.find((e) => e.id === selectedEdgeId) ?? null,
+    [selectedEdges, visibleBoard.edges, selectedEdgeId]
   );
 
   // プロジェクト全体で使われている「場所」「ルートタグ」「季節/話数」を自動サジェスト用に収集
@@ -178,9 +189,34 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   const labelTextClass = isLight ? 'text-slate-600' : 'text-slate-300';
 
-  if (selectedNodes.length >= 2) {
-    return <BulkInspector nodes={selectedNodes} project={project} panelClass={panelClass}
-      inputClass={inputClass} headerBorderClass={headerBorderClass} />;
+  const allLanes = useMemo(
+    () => visibleBoard.nodes.filter((n) => n.data.kind === 'lane'),
+    [visibleBoard.nodes]
+  );
+
+  if (
+    selectedNodes.length >= 2 ||
+    selectedEdges.length >= 2 ||
+    (selectedNodes.length >= 1 && selectedEdges.length >= 1)
+  ) {
+    return (
+      <BulkInspector
+        nodes={selectedNodes}
+        edges={selectedEdges}
+        containedEdges={containedEdges}
+        allLanes={allLanes}
+        project={project}
+        activeBoardId={board.id}
+        isLight={isLight}
+        panelClass={panelClass}
+        inputClass={inputClass}
+        subBoxClass={subBoxClass}
+        labelTextClass={labelTextClass}
+        headerBorderClass={headerBorderClass}
+        onOpenCustomFields={onOpenCustomFields}
+        onOpenDefaultsSettings={onOpenDefaultsSettings}
+      />
+    );
   }
 
   // 1) ノード選択時の編集パネル

@@ -23,6 +23,7 @@ import {
   ArrowRightFromLine,
   LayoutGrid,
   Link2,
+  BoxSelect,
   Minimize2,
   Maximize,
   Maximize2,
@@ -145,6 +146,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
   const connectMode = useFlowStore((s) => s.connectMode);
   const setConnectMode = useFlowStore((s) => s.setConnectMode);
+  const selectionMode = useFlowStore((s) => s.selectionMode);
+  const setSelectionMode = useFlowStore((s) => s.setSelectionMode);
 
   const undo = useFlowStore((s) => s.undo);
   const redo = useFlowStore((s) => s.redo);
@@ -454,6 +457,24 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <Link2 className="h-3.5 w-3.5" />
           <span>{connectMode ? '接続モード中' : '接続 / 切離'}</span>
+        </button>
+
+        {/* 範囲選択（ドラッグボックス選択）モードボタン */}
+        <button
+          type="button"
+          aria-pressed={selectionMode}
+          onClick={() => setSelectionMode(!selectionMode)}
+          title="ドラッグで範囲選択し、選択した要素の設定を一律変更できます（ショートカット: S / 通常時は Shift+ドラッグ）"
+          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+            selectionMode
+              ? 'border-indigo-500 bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+              : isLight
+              ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+              : 'border-indigo-500/40 bg-indigo-950/40 text-indigo-300 hover:bg-indigo-900/50'
+          }`}
+        >
+          <BoxSelect className="h-3.5 w-3.5" />
+          <span>{selectionMode ? '範囲選択中' : '範囲選択'}</span>
         </button>
 
         {/* 時間軸整列・被り解消・一括最小化・Undo/Redo */}

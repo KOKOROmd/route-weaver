@@ -10,11 +10,12 @@ import {
   BackgroundVariant,
   ConnectionMode,
   MarkerType,
+  SelectionMode,
   useReactFlow, useViewportStore,
   type NodeTypes,
   type EdgeTypes,
 } from '@xyflow/react';
-import { Link2, Layers, X } from 'lucide-react';
+import { Link2, Layers, X, BoxSelect, PanelRight } from 'lucide-react';
 import { FlowCardNode } from '../nodes/FlowCardNode';
 import { LaneNode } from '../nodes/LaneNode';
 import { InteractiveEdge } from '../edges/InteractiveEdge';
@@ -84,6 +85,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
   const setConnectMode = useFlowStore((s) => s.setConnectMode);
   const handleConnectClickOnNode = useFlowStore((s) => s.handleConnectClickOnNode);
 
+  const selectionMode = useFlowStore((s) => s.selectionMode);
+  const setSelectionMode = useFlowStore((s) => s.setSelectionMode);
+  const selectAllVisible = useFlowStore((s) => s.selectAllVisible);
+  const clearAllSelection = useFlowStore((s) => s.clearAllSelection);
+  const showRight = useFlowStore((s) => s.ui.showRight);
+  const setUi = useFlowStore((s) => s.setUi);
+
   const laneLinkTargetLaneId = useFlowStore((s) => s.laneLinkTargetLaneId);
   const startLaneLinkMode = useFlowStore((s) => s.startLaneLinkMode);
   const toggleNodeInLane = useFlowStore((s) => s.toggleNodeInLane);
@@ -95,6 +103,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
   const saveFocus = useFlowStore(s => s.saveFocus);
   const loadFocus = useFlowStore(s => s.loadFocus);
   const selected = useMemo(() => board.nodes.filter(n => n.selected && !n.hidden && !hidden.has(n.id)), [board.nodes, hidden]);
+  const selectedEdges = useMemo(
+    () => board.edges.filter(e => e.selected && !e.hidden && !hidden.has(e.source) && !hidden.has(e.target)),
+    [board.edges, hidden]
+  );
+  const totalSelectedCount = selected.length + selectedEdges.length;
+  const isBoxSelectActive = selectionMode && !connectMode && !laneLinkTargetLaneId;
   const card = selected.length === 1 && selected[0].data.kind !== 'lane' && !board.edges.some(e => e.selected)
     ? selected[0] : null;
   const path = useMemo(() => {
@@ -197,6 +211,16 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         if (!e.repeat) useFlowStore.setState({ showHelp: true });
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && key === 'a') {
+        e.preventDefault();
+        if (!e.repeat) selectAllVisible();
+        return;
+      }
+      if (plain && !e.repeat && key === 's') {
+        e.preventDefault();
+        setSelectionMode(!selectionMode);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && key === 'c' && selected.length && !window.getSelection()?.toString()) {
         e.preventDefault();
         if (!e.repeat) useFlowStore.getState().copyNodes(selected.map(n => n.id));
@@ -237,6 +261,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
           setConnectMode(false);
           return;
         }
+        if (selectionMode) {
+          setSelectionMode(false);
+          return;
+        }
+        if (selected.length > 0 || selectedEdges.length > 0) {
+          clearAllSelection();
+          return;
+        }
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -252,7 +284,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [canvasWrapperRef, screenToFlowPosition, showHelp, selected, card, undo, redo, connectMode, setConnectMode, laneLinkTargetLaneId, startLaneLinkMode]);
+  }, [canvasWrapperRef, screenToFlowPosition, showHelp, selected, selectedEdges, card, undo, redo, connectMode, setConnectMode, selectionMode, setSelectionMode, selectAllVisible, clearAllSelection, laneLinkTargetLaneId, startLaneLinkMode]);
 
   // ノード位置関係から最適な接続面を自動補完し、テーマに合わせた色・矢印を設定
   const styledEdges: AppFlowEdge[] = useMemo(() => {
@@ -364,6 +396,56 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         </div>
       )}
 
+      {/* 範囲選択モード中のガイドバナー */}
+      {isBoxSelectActive && (
+        <div className="pointer-events-auto absolute left-1/2 top-3 z-30 -translate-x-1/2 flex flex-wrap items-center gap-2.5 rounded-full border border-indigo-400/60 bg-indigo-950/95 px-4 py-1.5 text-xs text-indigo-100 shadow-xl">
+          <BoxSelect className="h-3.5 w-3.5 text-indigo-300 shrink-0" />
+          <span>
+            <strong>範囲選択モード</strong>：ドラッグで囲んで選択（現在{' '}
+            <strong>{totalSelectedCount}件</strong>・中/右ドラッグで移動）
+          </span>
+          {!showRight && totalSelectedCount >= 2 && (
+            <button
+              type="button"
+              onClick={() => setUi({ showRight: true })}
+              className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-indigo-500 transition"
+            >
+              <PanelRight className="h-3 w-3" />
+              一括設定を開く
+            </button>
+          )}
+          {totalSelectedCount > 0 && (
+            <button
+              type="button"
+              onClick={clearAllSelection}
+              className="rounded-full border border-indigo-400/50 px-2 py-0.5 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-800/80 transition"
+            >
+              選択解除
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSelectionMode(false)}
+            className="inline-flex items-center gap-1 rounded-full bg-indigo-800/90 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-indigo-700 transition"
+          >
+            <X className="h-3 w-3" />
+            終了 (Esc)
+          </button>
+        </div>
+      )}
+
+      {/* 右パネルが閉じている状態で複数選択したときの一括設定ショートカット */}
+      {!isBoxSelectActive && !connectMode && !laneLinkTargetLaneId && !showRight && totalSelectedCount >= 2 && (
+        <button
+          type="button"
+          onClick={() => setUi({ showRight: true })}
+          className="pointer-events-auto absolute right-3 top-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-indigo-400/60 bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg hover:bg-indigo-500 transition"
+        >
+          <PanelRight className="h-3.5 w-3.5" />
+          {totalSelectedCount}件を選択中：一括設定を開く
+        </button>
+      )}
+
       {showHelp && <ShortcutHelp onClose={() => useFlowStore.setState({ showHelp: false })} />}
       {menu && <ContextMenu menu={menu} selected={selected.map(n => n.id)} close={() => setMenu(null)} />}
       <ReactFlow
@@ -374,6 +456,24 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         onEdgeContextMenu={(e, edge) => openMenu(e, 'edge', edge.id)}
         onSelectionContextMenu={e => openMenu(e, 'selection')}
         multiSelectionKeyCode={['Control', 'Meta', 'Shift']}
+        selectionKeyCode="Shift"
+        selectionOnDrag={isBoxSelectActive}
+        selectionMode={SelectionMode.Partial}
+        panOnDrag={isBoxSelectActive ? [1, 2] : true}
+        onSelectionChange={({ nodes: selNodes, edges: selEdges }) => {
+          if (selNodes.length === 1 && selEdges.length === 0) {
+            if (selectedNodeId !== selNodes[0].id || selectedEdgeId !== null) {
+              setSelectedNodeId(selNodes[0].id);
+            }
+          } else if (selNodes.length === 0 && selEdges.length === 1) {
+            if (selectedEdgeId !== selEdges[0].id || selectedNodeId !== null) {
+              setSelectedEdgeId(selEdges[0].id);
+            }
+          } else if (selectedNodeId !== null || selectedEdgeId !== null) {
+            setSelectedNodeId(null);
+            setSelectedEdgeId(null);
+          }
+        }}
         elementsSelectable={!connectMode}
         nodes={viewNodes}
         edges={styledEdges}

@@ -25,6 +25,7 @@ import type {
   FlowNodeKind,
   FlowProject,
   NodeBorderStyle,
+  NodeCustomColors,
   NodeShape,
   ProjectDomainPreset,
   UiThemeMode,
@@ -202,6 +203,7 @@ export interface FlowStoreState {
   toggleLoadFocus: () => void;
   connectMode: boolean;
   connectSourceNodeId: string | null;
+  selectionMode: boolean;
   laneLinkTargetLaneId: string | null;
   pendingFocusNodeId: string | null;
   boardHistory: { boardId: string; viewport?: Viewport }[];
@@ -296,6 +298,10 @@ export interface FlowStoreState {
   syncSelection: () => void;
   setSelectedNodeId: (id: string | null) => void;
   setSelectedEdgeId: (id: string | null) => void;
+  setSelectionMode: (enabled: boolean) => void;
+  selectAllVisible: () => void;
+  clearAllSelection: () => void;
+  setSelection: (nodeIds: string[], edgeIds?: string[]) => void;
   setConnectMode: (enabled: boolean) => void;
   startConnectFromNode: (nodeId: string) => void;
   handleConnectClickOnNode: (targetNodeId: string) => void;
@@ -306,6 +312,7 @@ export interface FlowStoreState {
   // Lane-Node Linking
   startLaneLinkMode: (laneId: string | null) => void;
   toggleNodeInLane: (laneId: string, nodeId: string) => void;
+  linkNodesToLane: (laneId: string, nodeIds: string[], mode: 'add' | 'remove') => void;
   setLaneLinkedNodes: (laneId: string, nodeIds: string[]) => void;
   linkNodesInsideLane: (laneId: string) => void;
   fitLaneToLinkedNodes: (laneId: string) => void;
@@ -348,6 +355,7 @@ export interface FlowStoreState {
   }) => void;
   duplicateNode: (nodeId: string | string[]) => void;
   updateNodeData: (nodeId: string | string[], patch: Partial<FlowNodeData>) => void;
+  updateNodeCustomColors: (nodeId: string | string[], patch: Partial<NodeCustomColors> | null) => void;
   applySpoilerChange: (change: (nodes: AppFlowNode[], edges: AppFlowEdge[]) => AppFlowNode[]) => void;
   setSpoiler: (nodeIds: string[], patch: { branchCollapsed?: boolean; spoilerMasked?: boolean }) => void;
   toggleNodeMinimized: (nodeId: string) => void;
@@ -355,7 +363,7 @@ export interface FlowStoreState {
   updateLaneDimensions: (nodeId: string, width: number, height: number) => void;
   deleteNode: (nodeId: string | string[]) => void;
   updateEdgeProps: (
-    edgeId: string,
+    edgeId: string | string[],
     patch: {
       label?: string;
       animated?: boolean;
@@ -370,7 +378,7 @@ export interface FlowStoreState {
       labelStyle?: EdgeLabelStyle | null;
     }
   ) => void;
-  deleteEdge: (edgeId: string) => void;
+  deleteEdge: (edgeId: string | string[]) => void;
   autoLayoutActiveBoard: (direction: 'TB' | 'LR') => void;
   elkLayoutActiveBoard: (direction: 'TB' | 'LR') => Promise<void>;
   resolveOverlapsActiveBoard: () => void;
@@ -421,6 +429,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
   };
   const clearModes = {
     ...clearSelection, connectMode: false, connectSourceNodeId: null,
+    selectionMode: false,
     laneLinkTargetLaneId: null, pendingFocusNodeId: null, pendingViewport: null,
   };
 
@@ -616,6 +625,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     toggleLoadFocus: () => set(s => ({ loadFocus: !s.loadFocus })),
     connectMode: false,
     connectSourceNodeId: null,
+    selectionMode: false,
     laneLinkTargetLaneId: null,
     pendingFocusNodeId: null,
     pendingViewport: null, boardHistory: [],
@@ -1032,11 +1042,60 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     setSelectedEdgeId: (id) =>
       set({ selectedEdgeId: id, selectedNodeId: id ? null : get().selectedNodeId }),
 
+    setSelectionMode: (enabled) =>
+      set({
+        selectionMode: enabled,
+        ...(enabled
+          ? { connectMode: false, connectSourceNodeId: null, laneLinkTargetLaneId: null }
+          : {}),
+      }),
+
+    selectAllVisible: () => {
+      const board = get().getActiveBoard();
+      const hidden = getHiddenNodeIds(board.nodes, board.edges);
+      const visibleIds = new Set(
+        board.nodes.filter((n) => !n.hidden && !hidden.has(n.id)).map((n) => n.id)
+      );
+      if (visibleIds.size === 0) return;
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => ({ ...n, selected: visibleIds.has(n.id) })),
+        edges: b.edges.map((e) => ({ ...e, selected: false })),
+      }));
+      set({
+        selectedNodeId: visibleIds.size === 1 ? [...visibleIds][0] : null,
+        selectedEdgeId: null,
+      });
+    },
+
+    clearAllSelection: () => {
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+        edges: b.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+      }));
+      set({ selectedNodeId: null, selectedEdgeId: null });
+    },
+
+    setSelection: (nodeIds, edgeIds = []) => {
+      const nodeSet = new Set(nodeIds);
+      const edgeSet = new Set(edgeIds);
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => ({ ...n, selected: nodeSet.has(n.id) })),
+        edges: b.edges.map((e) => ({ ...e, selected: edgeSet.has(e.id) })),
+      }));
+      set({
+        selectedNodeId: nodeSet.size === 1 && edgeSet.size === 0 ? [...nodeSet][0] : null,
+        selectedEdgeId: edgeSet.size === 1 && nodeSet.size === 0 ? [...edgeSet][0] : null,
+      });
+    },
+
     setConnectMode: (enabled) =>
       set({
         connectMode: enabled,
         connectSourceNodeId: enabled ? get().selectedNodeId : null,
-        ...(enabled ? { laneLinkTargetLaneId: null } : {}),
+        ...(enabled ? { laneLinkTargetLaneId: null, selectionMode: false } : {}),
       }),
 
     startConnectFromNode: (nodeId) =>
@@ -1048,6 +1107,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         return {
           connectMode: true,
           connectSourceNodeId: nodeId,
+          selectionMode: false,
           laneLinkTargetLaneId: null,
           selectedNodeId: nodeId,
           selectedEdgeId: null,
@@ -1137,6 +1197,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           laneLinkTargetLaneId: laneId,
           connectMode: false,
           connectSourceNodeId: null,
+          selectionMode: false,
           selectedNodeId: laneId,
           selectedEdgeId: null,
         };
@@ -1171,6 +1232,26 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           nodes: syncLinkedLanes(updated),
         };
       });
+    },
+
+    linkNodesToLane: (laneId, nodeIds, mode) => {
+      const board = get().getActiveBoard();
+      const lane = board.nodes.find((n) => n.id === laneId && n.data.kind === 'lane');
+      if (!lane || nodeIds.length === 0) return;
+
+      const validCardIds = new Set(
+        board.nodes.filter((n) => n.data.kind !== 'lane').map((n) => n.id)
+      );
+      const targets = nodeIds.filter((id) => validCardIds.has(id));
+      if (targets.length === 0) return;
+
+      const prev = lane.data.laneLinkedNodeIds ?? [];
+      const nextIds =
+        mode === 'add'
+          ? Array.from(new Set([...prev, ...targets]))
+          : prev.filter((id) => !targets.includes(id));
+
+      get().setLaneLinkedNodes(laneId, nextIds);
     },
 
     setLaneLinkedNodes: (laneId, nodeIds) => {
@@ -1725,6 +1806,34 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       });
     },
 
+    updateNodeCustomColors: (nodeId, patch) => {
+      const ids = new Set(Array.isArray(nodeId) ? nodeId : [nodeId]);
+      const key = JSON.stringify([[...ids], patch === null ? 'reset' : Object.keys(patch)]);
+      get().pushSnapshot(`nodeColor:${key}`);
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (!ids.has(n.id)) return n;
+          if (patch === null) {
+            return { ...n, data: { ...n.data, customColors: undefined } };
+          }
+          const merged: NodeCustomColors = { ...(n.data.customColors ?? {}), ...patch };
+          const cleaned: NodeCustomColors = {};
+          if (merged.fill) cleaned.fill = merged.fill;
+          if (merged.headerBg) cleaned.headerBg = merged.headerBg;
+          if (merged.stroke) cleaned.stroke = merged.stroke;
+          if (merged.textColor) cleaned.textColor = merged.textColor;
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              customColors: Object.keys(cleaned).length > 0 ? cleaned : undefined,
+            },
+          };
+        }),
+      }));
+    },
+
     setSpoiler: (nodeIds, patch) => {
       get().applySpoilerChange(nodes => setFlags(nodes, nodeIds, patch));
     },
@@ -1800,11 +1909,13 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     },
 
     updateEdgeProps: (edgeId, patch) => {
-      get().pushSnapshot(`edge:${edgeId}:${Object.keys(patch).join(',')}`);
+      const ids = new Set(Array.isArray(edgeId) ? edgeId : [edgeId]);
+      if (ids.size === 0) return;
+      get().pushSnapshot(`edge:${[...ids].join(',')}:${Object.keys(patch).join(',')}`);
       updateActiveBoard((b) => ({
         ...b,
         edges: b.edges.map((e) => {
-          if (e.id !== edgeId) return e;
+          if (!ids.has(e.id)) return e;
           const nextData = { ...(e.data ?? {}) };
           if (patch.color !== undefined) {
             nextData.color = patch.color === null ? undefined : patch.color;
@@ -1857,12 +1968,15 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     },
 
     deleteEdge: (edgeId) => {
+      const ids = new Set(Array.isArray(edgeId) ? edgeId : [edgeId]);
+      if (ids.size === 0) return;
       get().pushSnapshot();
       updateActiveBoard((b) => ({
         ...b,
-        edges: b.edges.filter((e) => e.id !== edgeId),
+        edges: b.edges.filter((e) => !ids.has(e.id)),
       }));
-      if (get().selectedEdgeId === edgeId) {
+      const currentEdge = get().selectedEdgeId;
+      if (currentEdge && ids.has(currentEdge)) {
         set({ selectedEdgeId: null });
       }
     },

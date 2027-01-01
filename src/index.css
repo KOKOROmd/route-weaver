@@ -179,3 +179,16 @@
 .rw-lod { display: none; }
 [data-lod] [data-card]:not([data-editing]) .rw-lod { display: flex; }
 [data-lod] [data-card]:not([data-editing]) .rw-detail { visibility: hidden; }
+
+/* Range Selection Box & Multi-Selection Frame */
+.react-flow__selection {
+  background: rgba(99, 102, 241, 0.16) !important;
+  border: 1.5px dashed rgba(99, 102, 241, 0.9) !important;
+  border-radius: 6px;
+}
+
+.react-flow__nodesselection-rect {
+  background: rgba(99, 102, 241, 0.08) !important;
+  border: 1.5px solid rgba(99, 102, 241, 0.75) !important;
+  border-radius: 10px;
+}
