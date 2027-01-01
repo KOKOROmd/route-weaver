@@ -55,6 +55,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const setSpoiler = useFlowStore(s => s.setSpoiler);
   const applySpoilerChange = useFlowStore(s => s.applySpoilerChange);
   const uiTheme = useFlowStore((s) => s.uiTheme);
+  const defaults = useFlowStore((s) => s.defaults);
   const isLight = UI_THEMES[uiTheme].isLight;
   const theme = ACCENT_COLORS[view.color] ?? ACCENT_COLORS.indigo;
   const saveInfo = formatSaveInfo(view);
@@ -172,14 +173,15 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const badgeBg = customFill ? '' : isLight ? theme.lightBadgeBg : theme.badgeBg;
   const badgeText = resolvedTextColor ? '' : isLight ? theme.lightBadgeText : theme.badgeText;
 
+  const borderStyle = view.borderStyle ?? defaults.nodeBorderStyle;
   const borderStyleClass =
-    view.borderStyle === 'dashed'
+    borderStyle === 'dashed'
       ? 'border-2 border-dashed'
-      : view.borderStyle === 'thick'
+      : borderStyle === 'thick'
       ? 'border-[3px]'
       : 'border';
 
-  const shape = view.shape ?? 'rounded';
+  const shape = view.shape ?? defaults.nodeShape;
   const shapeRadiusClass =
     shape === 'rect'
       ? 'rounded-sm'

@@ -34,6 +34,7 @@ export function BulkInspector({ nodes, project, panelClass, inputClass, headerBo
   const wrap = useFlowStore(s => s.wrapInLane);
   const setSpoiler = useFlowStore(s => s.setSpoiler);
   const update = useFlowStore(s => s.updateNodeData);
+  const defaults = useFlowStore(s => s.defaults);
   const duplicate = useFlowStore(s => s.duplicateNode);
   const remove = useFlowStore(s => s.deleteNode);
   const cards = nodes.filter(n => n.data.kind !== 'lane');
@@ -171,10 +172,10 @@ export function BulkInspector({ nodes, project, panelClass, inputClass, headerBo
             <label className="block">ノード形状（Mermaid）
               <select
                 className={control}
-                value={common(cards.map((n) => n.data.shape ?? 'rounded')) ?? ''}
+                value={common(cards.map((n) => n.data.shape ?? defaults.nodeShape)) ?? ''}
                 onChange={(e) => update(cardIds, { shape: e.target.value as NodeShape })}
               >
-                {common(cards.map((n) => n.data.shape ?? 'rounded')) === undefined && (
+                {common(cards.map((n) => n.data.shape ?? defaults.nodeShape)) === undefined && (
                   <option value="" disabled>{mixed}</option>
                 )}
                 {(Object.keys(NODE_SHAPE_META) as NodeShape[]).map((sh) => (

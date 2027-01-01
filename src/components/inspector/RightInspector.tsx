@@ -59,6 +59,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 interface RightInspectorProps {
   onOpenCustomFields: () => void;
+  onOpenDefaultsSettings: () => void;
 }
 
 const EDGE_QUICK_LABELS = [
@@ -84,8 +85,10 @@ const PHASE_QUICK_CHIPS = ['春', '夏', '秋', '冬', '第1話', '第2話', '�
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
   onOpenCustomFields,
+  onOpenDefaultsSettings,
 }) => {
   const uiTheme = useFlowStore((s) => s.uiTheme);
+  const defaults = useFlowStore((s) => s.defaults);
   const isLight = UI_THEMES[uiTheme].isLight;
 
   const project = useFlowStore((s) =>
@@ -520,7 +523,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     ['thick', '太線枠'],
                   ] as [NodeBorderStyle, string][]
                 ).map(([val, lbl]) => {
-                  const active = (data.borderStyle ?? (isLane ? 'dashed' : 'solid')) === val;
+                  const active =
+                    (data.borderStyle ?? (isLane ? 'dashed' : defaults.nodeBorderStyle)) === val;
                   return (
                     <button
                       key={val}
@@ -543,13 +547,29 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               {/* ノード形状（Mermaidノード記法） */}
               {!isLane && (
                 <div>
-                  <div className="text-[10px] text-slate-400 mb-1">
-                    ノード形状（Mermaid記法）
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[10px] text-slate-400">
+                      ノード形状（Mermaid記法）
+                    </span>
+                    {(data.shape !== undefined || data.borderStyle !== undefined) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateNodeData(selectedNode.id, {
+                            shape: undefined,
+                            borderStyle: undefined,
+                          })
+                        }
+                        className="text-[10px] font-semibold text-indigo-500 hover:underline"
+                      >
+                        既定に戻す
+                      </button>
+                    )}
                   </div>
                   <div className="grid grid-cols-3 gap-1">
                     {(Object.keys(NODE_SHAPE_META) as NodeShape[]).map((sh) => {
                       const meta = NODE_SHAPE_META[sh];
-                      const active = (data.shape ?? 'rounded') === sh;
+                      const active = (data.shape ?? defaults.nodeShape) === sh;
                       return (
                         <button
                           key={sh}
@@ -1365,14 +1385,27 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   // 2) エッジ（接続線）選択時の編集パネル
   if (selectedEdge) {
-    const edgeLabelPos: EdgeLabelPosition = selectedEdge.data?.labelPosition ?? 'center';
-    const edgeLabelStyle: EdgeLabelStyle = selectedEdge.data?.labelStyle ?? 'mermaid';
+    const edgeLabelPos: EdgeLabelPosition =
+      selectedEdge.data?.labelPosition ?? defaults.edgeLabelPosition;
+    const edgeLabelStyle: EdgeLabelStyle =
+      selectedEdge.data?.labelStyle ?? defaults.edgeLabelStyle;
     const edgeLineStyle: EdgeLineStyle =
-      selectedEdge.data?.lineStyle ?? (selectedEdge.data?.dashed ? 'dashed' : 'solid');
-    const edgeArrowType: EdgeArrowType = selectedEdge.data?.arrowType ?? 'arrow';
+      selectedEdge.data?.lineStyle ??
+      (selectedEdge.data?.dashed ? 'dashed' : defaults.edgeLineStyle);
+    const edgeArrowType: EdgeArrowType =
+      selectedEdge.data?.arrowType ?? defaults.edgeArrowType;
     const edgeCustomHex = normalizeHex(selectedEdge.data?.customColor);
     const offsetX = selectedEdge.data?.labelOffsetX ?? 0;
     const offsetY = selectedEdge.data?.labelOffsetY ?? 0;
+    const hasCustomLabelOverride =
+      selectedEdge.data?.labelPosition !== undefined ||
+      selectedEdge.data?.labelStyle !== undefined ||
+      offsetX !== 0 ||
+      offsetY !== 0;
+    const hasCustomLineOverride =
+      selectedEdge.data?.lineStyle !== undefined ||
+      selectedEdge.data?.dashed !== undefined ||
+      selectedEdge.data?.arrowType !== undefined;
 
     return (
       <aside className={`flex h-full w-80 shrink-0 flex-col border-l transition-colors ${panelClass}`}>
@@ -1427,24 +1460,35 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
           {/* 矢印ラベルの表示位置（Mermaid中央・始点・終点・自動 + 微調整） */}
           <div className={`rounded-xl border p-2.5 space-y-2.5 ${subBoxClass}`}>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className={`text-[11px] font-semibold ${labelTextClass}`}>
                 ラベル表示位置
               </span>
-              {(offsetX !== 0 || offsetY !== 0) && (
+              <div className="flex items-center gap-2">
+                {hasCustomLabelOverride && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEdgeProps(selectedEdge.id, {
+                        labelPosition: null,
+                        labelStyle: null,
+                        labelOffsetX: 0,
+                        labelOffsetY: 0,
+                      })
+                    }
+                    className="text-[10px] font-semibold text-rose-500 hover:underline"
+                  >
+                    既定に戻す
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() =>
-                    updateEdgeProps(selectedEdge.id, {
-                      labelOffsetX: 0,
-                      labelOffsetY: 0,
-                    })
-                  }
+                  onClick={onOpenDefaultsSettings}
                   className="text-[10px] font-semibold text-indigo-500 hover:underline"
                 >
-                  微調整をリセット
+                  デフォルト設定
                 </button>
-              )}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-1">
@@ -1545,8 +1589,24 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           {/* 線の種類＆矢印の向き（Mermaid記法準拠） */}
           <div className={`rounded-xl border p-2.5 space-y-2.5 ${subBoxClass}`}>
             <div>
-              <div className={`text-[11px] font-semibold mb-1 ${labelTextClass}`}>
-                線の種類（Mermaid記法）
+              <div className="flex items-center justify-between mb-1">
+                <div className={`text-[11px] font-semibold ${labelTextClass}`}>
+                  線の種類（Mermaid記法）
+                </div>
+                {hasCustomLineOverride && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEdgeProps(selectedEdge.id, {
+                        lineStyle: null,
+                        arrowType: null,
+                      })
+                    }
+                    className="text-[10px] font-semibold text-rose-500 hover:underline"
+                  >
+                    既定に戻す
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-3 gap-1">
                 {(

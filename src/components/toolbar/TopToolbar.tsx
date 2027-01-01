@@ -29,6 +29,7 @@ import {
   BookOpen,
   Search,
   SlidersHorizontal,
+  Settings,
   Download,
   ArrowLeft,
   X,
@@ -41,6 +42,7 @@ interface TopToolbarProps {
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onOpenCustomFields: () => void;
+  onOpenDefaultsSettings: () => void;
   onOpenExport: () => void;
 }
 
@@ -98,6 +100,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleLeft,
   onToggleRight,
   onOpenCustomFields,
+  onOpenDefaultsSettings,
   onOpenExport,
 }) => {
   const lod = useFlowStore(s => s.ui.lod);
@@ -743,6 +746,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         </button>
         <button
           type="button"
+          onClick={onOpenDefaultsSettings}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700`}
+        >
+          <Settings className="h-3.5 w-3.5 text-indigo-400" />
+          デフォルト設定
+        </button>
+        <button
+          type="button"
           onClick={onOpenCustomFields}
           className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700`}
         >
@@ -768,6 +779,19 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           セーブ強調
         </button>
 
+        <button
+          type="button"
+          onClick={onOpenDefaultsSettings}
+          title="矢印ラベル・カードなどのデフォルト設定を変更"
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            isLight
+              ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+          }`}
+        >
+          <Settings className="h-3.5 w-3.5 text-indigo-500" />
+          デフォルト
+        </button>
         <button
           type="button"
           onClick={onOpenExport}

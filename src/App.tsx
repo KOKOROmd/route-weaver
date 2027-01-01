@@ -7,6 +7,7 @@ import { TopToolbar } from './components/toolbar/TopToolbar';
 import { FlowCanvas } from './components/canvas/FlowCanvas';
 import { RightInspector } from './components/inspector/RightInspector';
 import { CustomFieldsModal } from './components/modals/CustomFieldsModal';
+import { DefaultsSettingsModal } from './components/modals/DefaultsSettingsModal';
 import { RouteOverviewModal } from './components/modals/RouteOverviewModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { useFlowStore } from './store/useFlowStore';
@@ -15,6 +16,7 @@ import { UI_THEMES } from './utils/colors';
 export const App: React.FC = () => {
   const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
   const [showCustomFields, setShowCustomFields] = useState(false);
+  const [showDefaultsSettings, setShowDefaultsSettings] = useState(false);
   const [showOverview, setShowOverview] = useState(false);
   const { showLeft, showRight } = useFlowStore(s => s.ui);
   const setUi = useFlowStore(s => s.setUi);
@@ -52,19 +54,28 @@ export const App: React.FC = () => {
               onToggleLeft={() => setUi({ showLeft: !showLeft })}
               onToggleRight={() => setUi({ showRight: !showRight })}
               onOpenCustomFields={() => setShowCustomFields(true)}
+              onOpenDefaultsSettings={() => setShowDefaultsSettings(true)}
               onOpenExport={() => setShowExport(true)}
             />
             <FlowCanvas exporting={showExport} canvasWrapperRef={canvasWrapperRef} />
           </div>
 
           {/* 右：選択ノードの場所・時間・接続管理・カスタム項目インスペクタ */}
-          {showRight && <RightInspector onOpenCustomFields={() => setShowCustomFields(true)} />}
+          {showRight && (
+            <RightInspector
+              onOpenCustomFields={() => setShowCustomFields(true)}
+              onOpenDefaultsSettings={() => setShowDefaultsSettings(true)}
+            />
+          )}
         </div>
 
         <Toaster />
         {/* モーダル群 */}
         {showCustomFields && (
           <CustomFieldsModal onClose={() => setShowCustomFields(false)} />
+        )}
+        {showDefaultsSettings && (
+          <DefaultsSettingsModal onClose={() => setShowDefaultsSettings(false)} />
         )}
         {showOverview && (
           <RouteOverviewModal onClose={() => setShowOverview(false)} />

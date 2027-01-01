@@ -48,6 +48,17 @@ export type EdgeLabelStyle = 'card' | 'mermaid';
 export type EdgeLineStyle = 'solid' | 'dashed' | 'thick';
 export type EdgeArrowType = 'arrow' | 'both' | 'none';
 
+export interface AppDefaults {
+  edgeLabelPosition: EdgeLabelPosition;
+  edgeLabelStyle: EdgeLabelStyle;
+  edgeLineStyle: EdgeLineStyle;
+  edgeArrowType: EdgeArrowType;
+  edgeAnimated: boolean;
+  nodeShape: NodeShape;
+  nodeBorderStyle: NodeBorderStyle;
+  nodeMinimized: boolean;
+}
+
 export interface FlowNodeData extends Record<string, unknown> {
   kind: FlowNodeKind;
   title: string;

@@ -50,6 +50,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const pendingViewport = useFlowStore(s => s.pendingViewport);
   const uiTheme = useFlowStore((s) => s.uiTheme);
+  const defaults = useFlowStore((s) => s.defaults);
   const palette = UI_THEMES[uiTheme];
 
   const project = useFlowStore((s) =>
@@ -262,8 +263,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         ? palette.selectedEdgeHex
         : palette.defaultEdgeHex;
 
-      const lineStyle = edge.data?.lineStyle ?? (edge.data?.dashed ? 'dashed' : 'solid');
-      const arrowType = edge.data?.arrowType ?? 'arrow';
+      const lineStyle = edge.data?.lineStyle ?? (edge.data?.dashed ? 'dashed' : defaults.edgeLineStyle);
+      const arrowType = edge.data?.arrowType ?? defaults.edgeArrowType;
       const marker = {
         type: MarkerType.ArrowClosed,
         color: strokeHex,
@@ -291,7 +292,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         },
       };
     });
-  }, [board.edges, board.nodes, hidden, palette, path, dimmed]);
+  }, [board.edges, board.nodes, hidden, palette, path, dimmed, defaults]);
 
   return (
     <div

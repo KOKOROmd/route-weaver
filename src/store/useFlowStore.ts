@@ -12,6 +12,7 @@ import {
 } from '@xyflow/react';
 import type {
   AccentColor,
+  AppDefaults,
   AppFlowEdge,
   AppFlowNode,
   CustomFieldDefinition,
@@ -23,6 +24,8 @@ import type {
   FlowNodeData,
   FlowNodeKind,
   FlowProject,
+  NodeBorderStyle,
+  NodeShape,
   ProjectDomainPreset,
   UiThemeMode,
 } from '../types/flowchart';
@@ -38,6 +41,52 @@ import { findNodeIdsInsideLane, syncLinkedLanes } from '../utils/laneSync';
 const STORAGE_KEY = 'routeweaver_projects_v1';
 const ACTIVE_PROJECT_KEY = 'routeweaver_active_project_id_v1';
 const UI_THEME_KEY = 'routeweaver_ui_theme_v1';
+const DEFAULTS_KEY = 'routeweaver_defaults_v1';
+
+export const DEFAULT_APP_DEFAULTS: AppDefaults = {
+  edgeLabelPosition: 'center',
+  edgeLabelStyle: 'mermaid',
+  edgeLineStyle: 'solid',
+  edgeArrowType: 'arrow',
+  edgeAnimated: false,
+  nodeShape: 'rounded',
+  nodeBorderStyle: 'solid',
+  nodeMinimized: false,
+};
+
+function loadDefaults(): AppDefaults {
+  const result: AppDefaults = { ...DEFAULT_APP_DEFAULTS };
+  try {
+    const saved = JSON.parse(localStorage.getItem(DEFAULTS_KEY) ?? '{}');
+    if (saved && typeof saved === 'object') {
+      if (['center', 'source', 'target', 'auto'].includes(saved.edgeLabelPosition)) {
+        result.edgeLabelPosition = saved.edgeLabelPosition as EdgeLabelPosition;
+      }
+      if (['mermaid', 'card'].includes(saved.edgeLabelStyle)) {
+        result.edgeLabelStyle = saved.edgeLabelStyle as EdgeLabelStyle;
+      }
+      if (['solid', 'dashed', 'thick'].includes(saved.edgeLineStyle)) {
+        result.edgeLineStyle = saved.edgeLineStyle as EdgeLineStyle;
+      }
+      if (['arrow', 'both', 'none'].includes(saved.edgeArrowType)) {
+        result.edgeArrowType = saved.edgeArrowType as EdgeArrowType;
+      }
+      if (typeof saved.edgeAnimated === 'boolean') {
+        result.edgeAnimated = saved.edgeAnimated;
+      }
+      if (['rounded', 'rect', 'stadium', 'subroutine', 'hexagon'].includes(saved.nodeShape)) {
+        result.nodeShape = saved.nodeShape as NodeShape;
+      }
+      if (['solid', 'dashed', 'thick'].includes(saved.nodeBorderStyle)) {
+        result.nodeBorderStyle = saved.nodeBorderStyle as NodeBorderStyle;
+      }
+      if (typeof saved.nodeMinimized === 'boolean') {
+        result.nodeMinimized = saved.nodeMinimized;
+      }
+    }
+  } catch { /* 初期値を使う */ }
+  return result;
+}
 
 export const viewportSource: { get?: () => Viewport } = {};
 const PREFS_KEY = 'routeweaver_ui_prefs_v1';
@@ -156,6 +205,10 @@ export interface FlowStoreState {
   pendingViewport: Viewport | null;
   ui: UiPrefs;
   setUi: (patch: Partial<UiPrefs>) => void;
+  defaults: AppDefaults;
+  updateDefaults: (patch: Partial<AppDefaults>) => void;
+  resetDefaults: () => void;
+  applyDefaultsToActiveBoard: (scope: 'edges' | 'nodes' | 'all') => void;
   showHelp: boolean;
   toasts: { id: string; message: string }[];
   notify: (message: string) => void;
@@ -305,12 +358,12 @@ export interface FlowStoreState {
       dashed?: boolean;
       color?: AccentColor | null;
       customColor?: string | null;
-      lineStyle?: EdgeLineStyle;
-      arrowType?: EdgeArrowType;
-      labelPosition?: EdgeLabelPosition;
+      lineStyle?: EdgeLineStyle | null;
+      arrowType?: EdgeArrowType | null;
+      labelPosition?: EdgeLabelPosition | null;
       labelOffsetX?: number;
       labelOffsetY?: number;
-      labelStyle?: EdgeLabelStyle;
+      labelStyle?: EdgeLabelStyle | null;
     }
   ) => void;
   deleteEdge: (edgeId: string) => void;
@@ -415,6 +468,68 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       const ui = { ...get().ui, ...patch };
       set({ ui });
       try { localStorage.setItem(PREFS_KEY, JSON.stringify(ui)); } catch { /* 保存できなくても表示には反映 */ }
+    },
+    defaults: loadDefaults(),
+    updateDefaults: (patch) => {
+      const next = { ...get().defaults, ...patch };
+      set({ defaults: next });
+      try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify(next)); } catch { /* 保存できなくても表示には反映 */ }
+    },
+    resetDefaults: () => {
+      const next = { ...DEFAULT_APP_DEFAULTS };
+      set({ defaults: next });
+      try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      get().notify('デフォルト設定を初期値に戻しました');
+    },
+    applyDefaultsToActiveBoard: (scope) => {
+      const board = get().getActiveBoard();
+      if ((scope === 'edges' && board.edges.length === 0) ||
+          (scope === 'nodes' && !board.nodes.some((n) => n.data.kind !== 'lane'))) {
+        return;
+      }
+      get().pushSnapshot();
+      const { edgeAnimated } = get().defaults;
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes:
+          scope === 'edges'
+            ? b.nodes
+            : b.nodes.map((n) => {
+                if (n.data.kind === 'lane') return n;
+                const nextData = { ...n.data };
+                delete nextData.shape;
+                delete nextData.borderStyle;
+                return { ...n, data: nextData };
+              }),
+        edges:
+          scope === 'nodes'
+            ? b.edges
+            : b.edges.map((e) => {
+                const nextData = { ...(e.data ?? {}) };
+                delete nextData.labelPosition;
+                delete nextData.labelStyle;
+                delete nextData.lineStyle;
+                delete nextData.dashed;
+                delete nextData.arrowType;
+                delete nextData.labelOffsetX;
+                delete nextData.labelOffsetY;
+                const nextStyle = e.style ? { ...e.style } : undefined;
+                if (nextStyle) delete nextStyle.strokeDasharray;
+                return {
+                  ...e,
+                  animated: edgeAnimated,
+                  data: nextData,
+                  ...(nextStyle ? { style: nextStyle } : {}),
+                };
+              }),
+      }));
+      const msg =
+        scope === 'edges'
+          ? '現在のボードの全矢印をデフォルト設定に揃えました'
+          : scope === 'nodes'
+          ? '現在のボードの全カードをデフォルト設定に揃えました'
+          : '現在のボードの矢印とカードをデフォルト設定に揃えました';
+      get().notify(msg);
     },
     showHelp: false,
     toasts: [],
@@ -964,6 +1079,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         target: targetId,
         type: 'interactive',
         label,
+        ...(get().defaults.edgeAnimated ? { animated: true } : {}),
       };
       updateActiveBoard((b) => ({
         ...b,
@@ -1235,6 +1351,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           ...(connection.targetHandle && { targetHandle: connection.targetHandle }),
           type: 'interactive',
           label: '',
+          ...(get().defaults.edgeAnimated ? { animated: true } : {}),
         }],
       }));
     },
@@ -1316,7 +1433,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           seasonOrPhase: overrides.seasonOrPhase ?? board.episodeOrScope ?? '',
           routeTag: overrides.routeTag ?? (isLane ? '' : board.category),
           color: overrides.color ?? meta.defaultColor,
-          minimized: overrides.minimized ?? false,
+          minimized: overrides.minimized ?? (isLane ? false : get().defaults.nodeMinimized),
           linkedBoardId: overrides.linkedBoardId,
           linkedNodeId: overrides.linkedNodeId,
           laneWidth: isLane ? laneW : undefined,
@@ -1368,6 +1485,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         target: childId,
         type: 'interactive',
         label: edgeLabel,
+        ...(get().defaults.edgeAnimated ? { animated: true } : {}),
       };
 
       updateActiveBoard((b) => ({
@@ -1637,19 +1755,32 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
             nextData.customColor = patch.customColor === null ? undefined : patch.customColor;
           }
           if (patch.lineStyle !== undefined) {
-            nextData.lineStyle = patch.lineStyle;
-            nextData.dashed = patch.lineStyle === 'dashed';
+            if (patch.lineStyle === null) {
+              nextData.lineStyle = undefined;
+              nextData.dashed = undefined;
+            } else {
+              nextData.lineStyle = patch.lineStyle;
+              nextData.dashed = patch.lineStyle === 'dashed';
+            }
           } else if (patch.dashed !== undefined) {
             nextData.dashed = patch.dashed;
             nextData.lineStyle = patch.dashed ? 'dashed' : 'solid';
           }
-          if (patch.arrowType !== undefined) nextData.arrowType = patch.arrowType;
-          if (patch.labelPosition !== undefined) nextData.labelPosition = patch.labelPosition;
+          if (patch.arrowType !== undefined) {
+            nextData.arrowType = patch.arrowType === null ? undefined : patch.arrowType;
+          }
+          if (patch.labelPosition !== undefined) {
+            nextData.labelPosition = patch.labelPosition === null ? undefined : patch.labelPosition;
+          }
           if (patch.labelOffsetX !== undefined) nextData.labelOffsetX = patch.labelOffsetX;
           if (patch.labelOffsetY !== undefined) nextData.labelOffsetY = patch.labelOffsetY;
-          if (patch.labelStyle !== undefined) nextData.labelStyle = patch.labelStyle;
+          if (patch.labelStyle !== undefined) {
+            nextData.labelStyle = patch.labelStyle === null ? undefined : patch.labelStyle;
+          }
 
-          const effectiveLineStyle = nextData.lineStyle ?? (nextData.dashed ? 'dashed' : 'solid');
+          const effectiveLineStyle =
+            nextData.lineStyle ??
+            (nextData.dashed ? 'dashed' : get().defaults.edgeLineStyle);
           return {
             ...e,
             label: patch.label !== undefined ? patch.label : e.label,

@@ -39,11 +39,12 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
   const deleteEdge = useFlowStore((s) => s.deleteEdge);
   const setSelectedEdgeId = useFlowStore((s) => s.setSelectedEdgeId);
   const uiTheme = useFlowStore((s) => s.uiTheme);
+  const defaults = useFlowStore((s) => s.defaults);
   const palette = UI_THEMES[uiTheme];
 
   const edges = useFlowStore((s) => s.getActiveBoard().edges);
-  const labelPosition = data?.labelPosition ?? 'center';
-  const labelStyle = data?.labelStyle ?? 'mermaid';
+  const labelPosition = data?.labelPosition ?? defaults.edgeLabelPosition;
+  const labelStyle = data?.labelStyle ?? defaults.edgeLabelStyle;
   const anchor = labelAnchor(props, edges, labelPosition);
   const { shift, step } = lineShift(props, edges);
   const labeled = hasLabel(label);
@@ -86,7 +87,9 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
   const customHex = normalizeHex(data?.customColor);
   const accentColor = customHex ?? (data?.color ? ACCENT_COLORS[data.color]?.hex : undefined);
   const activeColor = accentColor ?? palette.selectedEdgeHex;
-  const isThick = data?.lineStyle === 'thick';
+  const effectiveLineStyle =
+    data?.lineStyle ?? (data?.dashed ? 'dashed' : defaults.edgeLineStyle);
+  const isThick = effectiveLineStyle === 'thick';
 
   let labelX = midX, labelY = midY;
   if (block) {

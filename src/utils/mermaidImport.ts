@@ -432,8 +432,6 @@ export function parseMermaidFlowchart(input: string): MermaidParseResult {
         lineStyle: ed.lineStyle,
         dashed: ed.lineStyle === 'dashed',
         arrowType: ed.arrowType,
-        labelPosition: 'center',
-        labelStyle: 'mermaid',
         ...(strokeHex ? { customColor: strokeHex } : {}),
       },
     };
