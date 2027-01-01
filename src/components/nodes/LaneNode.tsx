@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { NodeResizer, type NodeProps } from '@xyflow/react';
-import { Layers, Clock, MapPin } from 'lucide-react';
+import { Layers, Clock, MapPin, Link2, Lock } from 'lucide-react';
 import type { AppFlowNode } from '../../types/flowchart';
 import { ACCENT_COLORS, UI_THEMES } from '../../utils/colors';
 import { useFlowStore } from '../../store/useFlowStore';
@@ -10,22 +10,34 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
   const isLight = UI_THEMES[uiTheme].isLight;
   const theme = ACCENT_COLORS[data.color] ?? ACCENT_COLORS.sky;
   const updateLaneDimensions = useFlowStore((s) => s.updateLaneDimensions);
+  const laneLinkTargetLaneId = useFlowStore((s) => s.laneLinkTargetLaneId);
+  const startLaneLinkMode = useFlowStore((s) => s.startLaneLinkMode);
 
   const laneBg = isLight ? theme.lightLaneBg : theme.laneBg;
   const laneBorder = isLight ? theme.lightLaneBorder : theme.laneBorder;
   const headerBg = isLight ? theme.lightHeaderBg : theme.headerBg;
   const badgeText = isLight ? theme.lightBadgeText : theme.badgeText;
 
+  const linkedCount = data.laneLinkedNodeIds?.length ?? 0;
+  const isAutoFitActive = linkedCount > 0 && data.laneAutoFit !== false;
+  const isPickingLinks = laneLinkTargetLaneId === id;
+
   return (
     <div
       style={{
         backgroundColor: laneBg,
-        borderColor: selected ? '#6366f1' : laneBorder,
+        borderColor: isPickingLinks
+          ? '#0ea5e9'
+          : selected
+          ? '#6366f1'
+          : laneBorder,
       }}
-      className="h-full w-full min-w-[260px] min-h-[160px] rounded-2xl border-2 border-dashed transition-colors flex flex-col justify-between pointer-events-auto"
+      className={`h-full w-full min-w-[260px] min-h-[160px] rounded-2xl border-2 border-dashed transition-colors flex flex-col justify-between pointer-events-auto ${
+        isPickingLinks ? 'ring-3 ring-sky-400/70 shadow-[0_0_24px_rgba(14,165,233,0.28)]' : ''
+      }`}
     >
       <NodeResizer
-        isVisible={selected}
+        isVisible={selected && !isAutoFitActive}
         minWidth={260}
         minHeight={160}
         lineClassName="!border-indigo-500"
@@ -64,6 +76,47 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
         </div>
 
         <div className="flex items-center gap-1.5 text-[11px]">
+          {linkedCount > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 border font-medium ${
+                isAutoFitActive
+                  ? isLight
+                    ? 'bg-sky-50 text-sky-700 border-sky-300'
+                    : 'bg-sky-950/80 text-sky-300 border-sky-500/40'
+                  : isLight
+                  ? 'bg-slate-100 text-slate-600 border-slate-300'
+                  : 'bg-slate-900/75 text-slate-300 border-slate-600/40'
+              }`}
+              title={
+                isAutoFitActive
+                  ? 'リンク中のノードに合わせて枠の位置・サイズを自動調整します'
+                  : 'ノードとリンク済み（自動追従OFF）'
+              }
+            >
+              <Lock className="h-2.5 w-2.5" />
+              {isAutoFitActive ? `自動追従: ${linkedCount}` : `リンク: ${linkedCount}`}
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              startLaneLinkMode(id);
+            }}
+            title="キャンバス上でノードをクリックしてこの枠にリンク／解除"
+            className={`nodrag inline-flex items-center gap-1 rounded-md px-2 py-0.5 border font-semibold transition ${
+              isPickingLinks
+                ? 'bg-sky-600 text-white border-sky-500 shadow'
+                : isLight
+                ? 'bg-white/90 text-slate-700 border-slate-300 hover:bg-sky-50 hover:text-sky-700 hover:border-sky-300'
+                : 'bg-slate-900/75 text-slate-200 border-white/15 hover:bg-sky-600/30 hover:text-sky-200 hover:border-sky-400/50'
+            }`}
+          >
+            <Link2 className="h-3 w-3" />
+            <span>{isPickingLinks ? '選択中...' : 'ノードリンク'}</span>
+          </button>
+
           {data.location && (
             <span
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 border ${
@@ -97,7 +150,9 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
             isLight ? 'text-slate-500' : 'text-slate-400'
           }`}
         >
-          四隅をドラッグして枠サイズを調整できます
+          {isAutoFitActive
+            ? 'リンク対象ノードに自動追従中（枠をドラッグすると中身も一緒に移動）'
+            : '四隅をドラッグして枠サイズを調整できます'}
         </div>
       )}
     </div>

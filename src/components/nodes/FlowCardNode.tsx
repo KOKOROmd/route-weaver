@@ -57,6 +57,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const connectMode = useFlowStore((s) => s.connectMode);
   const connectSourceNodeId = useFlowStore((s) => s.connectSourceNodeId);
   const startConnectFromNode = useFlowStore((s) => s.startConnectFromNode);
+  const laneLinkTargetLaneId = useFlowStore((s) => s.laneLinkTargetLaneId);
 
   const addConnectedChild = useFlowStore((s) => s.addConnectedChild);
   const addBranchPair = useFlowStore((s) => s.addBranchPair);
@@ -73,6 +74,14 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
     linkedBoard && data.linkedNodeId
       ? linkedBoard.nodes.find((n) => n.id === data.linkedNodeId)
       : undefined;
+
+  // 枠リンク選択モード中の状態判定
+  const isLaneLinkMode = Boolean(laneLinkTargetLaneId);
+  const isLinkedToTargetLane = useMemo(() => {
+    if (!laneLinkTargetLaneId) return false;
+    const lane = board.nodes.find((n) => n.id === laneLinkTargetLaneId);
+    return Boolean(lane?.data.laneLinkedNodeIds?.includes(id));
+  }, [laneLinkTargetLaneId, board.nodes, id]);
 
   // 接続モード中の状態判定
   const isConnectSource = connectMode && connectSourceNodeId === id;
@@ -145,7 +154,11 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
       className={`group relative ${
         isMinimized ? 'w-[235px]' : 'w-[292px]'
       } rounded-xl border transition-all duration-150 ${cardBg} ${cardBorder} ${
-        isConnectSource
+        isLaneLinkMode && isLinkedToTargetLane
+          ? 'ring-3 ring-sky-400 shadow-[0_0_24px_rgba(14,165,233,0.4)] cursor-pointer'
+          : isLaneLinkMode
+          ? 'hover:ring-3 hover:ring-sky-400 cursor-pointer'
+          : isConnectSource
           ? 'ring-3 ring-emerald-400 shadow-[0_0_28px_rgba(16,185,129,0.45)]'
           : connectMode && connectSourceNodeId && isAlreadyConnectedToSource
           ? 'ring-2 ring-rose-400/80 hover:ring-rose-500 cursor-pointer'
@@ -185,6 +198,23 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
         id="right"
         className={handleCommonClass}
       />
+
+      {/* 枠リンク選択モード時のオーバーレイバッジ */}
+      {isLaneLinkMode && (
+        <div className="pointer-events-none absolute -top-3 right-2 z-20">
+          {isLinkedToTargetLane ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-sky-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+              <Link2 className="h-2.5 w-2.5" />
+              枠にリンク中（クリックで解除）
+            </span>
+          ) : (
+            <span className="hidden group-hover:inline-flex items-center gap-1 rounded-full bg-sky-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+              <Link2 className="h-2.5 w-2.5" />
+              クリックで枠にリンク
+            </span>
+          )}
+        </div>
+      )}
 
       {/* 接続モード時のオーバーレイバッジ */}
       {connectMode && connectSourceNodeId && (

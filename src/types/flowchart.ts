@@ -49,10 +49,12 @@ export interface FlowNodeData extends Record<string, unknown> {
   linkedNodeId?: string;
   // カスタム項目値 (fieldId -> value)
   customValues: Record<string, string | number | boolean>;
-  // レーン／グループ枠専用サイズ・向き
+  // レーン／グループ枠専用サイズ・向き・リンク設定
   laneWidth?: number;
   laneHeight?: number;
   laneSubtitle?: string;
+  laneLinkedNodeIds?: string[]; // この枠にリンクされたノードID一覧
+  laneAutoFit?: boolean;        // リンクノードに合わせて位置・サイズを自動追従するか（未指定時はtrue扱い）
   // 検索ハイライト等のUI一時フラグ（保存時は無視可）
   isHighlighted?: boolean;
 }

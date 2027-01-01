@@ -16,6 +16,8 @@ import {
   Minimize2,
   Maximize2,
   Plus,
+  Scan,
+  RefreshCw,
 } from 'lucide-react';
 import { useFlowStore } from '../../store/useFlowStore';
 import { ACCENT_COLORS, NODE_KIND_META, UI_THEMES } from '../../utils/colors';
@@ -77,9 +79,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const updateBoardMeta = useFlowStore((s) => s.updateBoardMeta);
   const setActiveBoard = useFlowStore((s) => s.setActiveBoard);
   const setSelectedNodeId = useFlowStore((s) => s.setSelectedNodeId);
+  const laneLinkTargetLaneId = useFlowStore((s) => s.laneLinkTargetLaneId);
+  const startLaneLinkMode = useFlowStore((s) => s.startLaneLinkMode);
+  const toggleNodeInLane = useFlowStore((s) => s.toggleNodeInLane);
+  const setLaneLinkedNodes = useFlowStore((s) => s.setLaneLinkedNodes);
+  const linkNodesInsideLane = useFlowStore((s) => s.linkNodesInsideLane);
+  const fitLaneToLinkedNodes = useFlowStore((s) => s.fitLaneToLinkedNodes);
+  const setLaneAutoFit = useFlowStore((s) => s.setLaneAutoFit);
 
   const [quickConnectTargetId, setQuickConnectTargetId] = useState('');
   const [quickConnectLabel, setQuickConnectLabel] = useState('');
+  const [quickLaneNodeId, setQuickLaneNodeId] = useState('');
 
   const selectedNode = useMemo(
     () => board.nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -137,6 +147,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const otherCardNodes = board.nodes.filter(
       (n) => n.id !== selectedNode.id && n.data.kind !== 'lane'
     );
+    const laneNodes = board.nodes.filter((n) => n.data.kind === 'lane');
+    const linkedNodeIds = isLane ? data.laneLinkedNodeIds ?? [] : [];
+    const unlinkedCardNodes = isLane
+      ? otherCardNodes.filter((n) => !linkedNodeIds.includes(n.id))
+      : [];
+    const isLaneAutoFit = data.laneAutoFit !== false;
+    const isPickingForThisLane = isLane && laneLinkTargetLaneId === selectedNode.id;
     const nodeTitleById = new Map(
       board.nodes.map((n) => [n.id, n.data.title || '（無題）'])
     );
@@ -306,6 +323,240 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </div>
             </div>
           </div>
+
+          {/* ===== 枠/レーン専用：対象ノードとのリンク・自動追従エリア ===== */}
+          {isLane && (
+            <div
+              className={`rounded-xl border p-3 space-y-2.5 ${
+                isLight
+                  ? 'border-sky-200 bg-sky-50/60'
+                  : 'border-sky-500/30 bg-sky-950/20'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-bold ${
+                    isLight ? 'text-sky-800' : 'text-sky-300'
+                  }`}
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  リンク対象ノード（自動追従）
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    isLight
+                      ? 'bg-sky-100 text-sky-800'
+                      : 'bg-sky-900/70 text-sky-200'
+                  }`}
+                >
+                  {linkedNodeIds.length}件
+                </span>
+              </div>
+
+              <p className="text-[10.5px] leading-relaxed text-slate-500">
+                リンクしたノードの位置やサイズが変わると、枠も自動で追従します。枠をドラッグすると中身も一緒に移動できます。
+              </p>
+
+              {/* 自動追従トグル ＆ 手動フィットボタン */}
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-[11px] font-medium">
+                  <input
+                    type="checkbox"
+                    checked={isLaneAutoFit}
+                    onChange={(e) =>
+                      setLaneAutoFit(selectedNode.id, e.target.checked)
+                    }
+                    className="rounded border-slate-400 text-sky-600"
+                  />
+                  <span>移動・整列に自動追従する</span>
+                </label>
+
+                {linkedNodeIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => fitLaneToLinkedNodes(selectedNode.id)}
+                    title="リンク対象ノードに合わせて今すぐ枠のサイズと位置を調整"
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                      isLight
+                        ? 'border-sky-300 bg-white text-sky-700 hover:bg-sky-100'
+                        : 'border-sky-500/40 bg-slate-900 text-sky-300 hover:bg-sky-900/50'
+                    }`}
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    今すぐ合わせる
+                  </button>
+                )}
+              </div>
+
+              {/* キャンバス選択 & 枠内自動取込ボタン */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => startLaneLinkMode(selectedNode.id)}
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
+                    isPickingForThisLane
+                      ? 'bg-sky-600 text-white shadow'
+                      : 'bg-sky-600/90 text-white hover:bg-sky-500'
+                  }`}
+                >
+                  <Link2 className="h-3 w-3" />
+                  {isPickingForThisLane ? '選択を終了' : 'クリックで選択'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => linkNodesInsideLane(selectedNode.id)}
+                  title="現在この枠の内側にあるノードをまとめてリンクします"
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                    isLight
+                      ? 'border-sky-300 bg-white text-sky-800 hover:bg-sky-100'
+                      : 'border-sky-500/40 bg-slate-900 text-sky-200 hover:bg-sky-900/50'
+                  }`}
+                >
+                  <Scan className="h-3 w-3" />
+                  枠内のノード取込
+                </button>
+              </div>
+
+              {/* リストから個別追加 */}
+              {unlinkedCardNodes.length > 0 && (
+                <div className="flex gap-1">
+                  <select
+                    value={quickLaneNodeId}
+                    onChange={(e) => setQuickLaneNodeId(e.target.value)}
+                    className={`flex-1 min-w-0 rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                  >
+                    <option value="">リンクするノードを追加...</option>
+                    {unlinkedCardNodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.data.title}
+                        {n.data.timeLabel ? ` (${n.data.timeLabel})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!quickLaneNodeId}
+                    onClick={() => {
+                      if (!quickLaneNodeId) return;
+                      toggleNodeInLane(selectedNode.id, quickLaneNodeId);
+                      setQuickLaneNodeId('');
+                    }}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-40 transition"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    追加
+                  </button>
+                </div>
+              )}
+
+              {/* リンク済みノード一覧 */}
+              {linkedNodeIds.length === 0 ? (
+                <div className="text-[11px] text-slate-400">
+                  まだリンクされたノードがありません。「クリックで選択」または「枠内のノード取込」で紐づけできます。
+                </div>
+              ) : (
+                <div className="space-y-1 pt-0.5 max-h-44 overflow-y-auto">
+                  {linkedNodeIds.map((nid) => (
+                    <div
+                      key={nid}
+                      className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
+                        isLight
+                          ? 'border-slate-200 bg-white'
+                          : 'border-slate-800 bg-slate-900/90'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedNodeId(nid)}
+                        className="truncate text-left font-medium hover:underline"
+                        title="クリックでこのノードを選択"
+                      >
+                        {nodeTitleById.get(nid) ?? nid}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleNodeInLane(selectedNode.id, nid)}
+                        title="この枠とのリンクを解除"
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-500 hover:bg-rose-600 hover:text-white transition"
+                      >
+                        <Unlink className="h-2.5 w-2.5" />
+                        解除
+                      </button>
+                    </div>
+                  ))}
+                  {linkedNodeIds.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setLaneLinkedNodes(selectedNode.id, [])}
+                      className="w-full rounded-lg border border-rose-500/30 py-1 text-[10.5px] font-semibold text-rose-500 hover:bg-rose-600 hover:text-white transition"
+                    >
+                      すべてのリンクを解除
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ===== 通常ノード側：所属する枠/レーンのリンク切替 ===== */}
+          {!isLane && laneNodes.length > 0 && (
+            <div
+              className={`rounded-xl border p-3 space-y-2 ${
+                isLight
+                  ? 'border-sky-200 bg-sky-50/40'
+                  : 'border-sky-500/25 bg-sky-950/15'
+              }`}
+            >
+              <div
+                className={`flex items-center gap-1.5 text-[11px] font-bold ${
+                  isLight ? 'text-sky-800' : 'text-sky-300'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>所属する枠 / レーン（自動追従リンク）</span>
+              </div>
+              <div className="space-y-1">
+                {laneNodes.map((lane) => {
+                  const isMember = Boolean(
+                    lane.data.laneLinkedNodeIds?.includes(selectedNode.id)
+                  );
+                  return (
+                    <label
+                      key={lane.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-[11px] cursor-pointer transition ${
+                        isMember
+                          ? isLight
+                            ? 'border-sky-300 bg-sky-100/70 text-sky-900'
+                            : 'border-sky-500/50 bg-sky-950/60 text-sky-100'
+                          : isLight
+                          ? 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isMember}
+                          onChange={() =>
+                            toggleNodeInLane(lane.id, selectedNode.id)
+                          }
+                          className="rounded border-slate-400 text-sky-600 shrink-0"
+                        />
+                        <span className="truncate font-medium">
+                          {lane.data.title || '無題の枠'}
+                        </span>
+                      </span>
+                      {isMember && (
+                        <span className="shrink-0 text-[10px] text-sky-500 font-semibold">
+                          リンク中
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* ===== 既存ノードとの簡単接続・切り離しエリア ===== */}
           {!isLane && (

@@ -11,7 +11,7 @@ import {
   type NodeTypes,
   type EdgeTypes,
 } from '@xyflow/react';
-import { Link2, X } from 'lucide-react';
+import { Link2, Layers, X } from 'lucide-react';
 import { FlowCardNode } from '../nodes/FlowCardNode';
 import { LaneNode } from '../nodes/LaneNode';
 import { InteractiveEdge } from '../edges/InteractiveEdge';
@@ -59,6 +59,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
   const setConnectMode = useFlowStore((s) => s.setConnectMode);
   const handleConnectClickOnNode = useFlowStore((s) => s.handleConnectClickOnNode);
 
+  const laneLinkTargetLaneId = useFlowStore((s) => s.laneLinkTargetLaneId);
+  const startLaneLinkMode = useFlowStore((s) => s.startLaneLinkMode);
+  const toggleNodeInLane = useFlowStore((s) => s.toggleNodeInLane);
+
   const pendingFocusNodeId = useFlowStore((s) => s.pendingFocusNodeId);
   const clearPendingFocus = useFlowStore((s) => s.clearPendingFocus);
   const addNode = useFlowStore((s) => s.addNode);
@@ -73,6 +77,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     if (!connectSourceNodeId) return null;
     return board.nodes.find((n) => n.id === connectSourceNodeId)?.data.title ?? null;
   }, [board.nodes, connectSourceNodeId]);
+
+  const targetLinkLane = useMemo(() => {
+    if (!laneLinkTargetLaneId) return null;
+    return board.nodes.find((n) => n.id === laneLinkTargetLaneId) ?? null;
+  }, [board.nodes, laneLinkTargetLaneId]);
 
   // ボード切替やジャンプ指定時にビューを合わせる
   useEffect(() => {
@@ -99,12 +108,18 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     return () => clearTimeout(timer);
   }, [board.id, pendingFocusNodeId, board.nodes, setCenter, fitView, clearPendingFocus]);
 
-  // Ctrl+Z / Ctrl+Y ＆ Escape（接続モード終了）ショートカット
+  // Ctrl+Z / Ctrl+Y ＆ Escape（接続モード・枠リンクモード終了）ショートカット
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && connectMode) {
-        setConnectMode(false);
-        return;
+      if (e.key === 'Escape') {
+        if (laneLinkTargetLaneId) {
+          startLaneLinkMode(null);
+          return;
+        }
+        if (connectMode) {
+          setConnectMode(false);
+          return;
+        }
       }
       const target = e.target as HTMLElement | null;
       if (
@@ -130,7 +145,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo, connectMode, setConnectMode]);
+  }, [undo, redo, connectMode, setConnectMode, laneLinkTargetLaneId, startLaneLinkMode]);
 
   // ノード位置関係から最適な接続面を自動補完し、テーマに合わせた色・矢印を設定
   const styledEdges: AppFlowEdge[] = useMemo(() => {
@@ -189,6 +204,25 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
       style={{ backgroundColor: palette.canvasBgHex }}
       className="relative h-full w-full flex-1 transition-colors duration-200"
     >
+      {/* 枠リンク選択モード中のガイドバナー */}
+      {targetLinkLane && (
+        <div className="pointer-events-auto absolute left-1/2 top-3 z-30 -translate-x-1/2 flex items-center gap-3 rounded-full border border-sky-400/60 bg-sky-950/95 px-4 py-1.5 text-xs text-sky-100 shadow-xl">
+          <Layers className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+          <span>
+            枠<strong>「{targetLinkLane.data.title || '無題の枠'}」</strong>にリンクするノードをクリックで選択・解除（現在{' '}
+            <strong>{targetLinkLane.data.laneLinkedNodeIds?.length ?? 0}件</strong>）
+          </span>
+          <button
+            type="button"
+            onClick={() => startLaneLinkMode(null)}
+            className="inline-flex items-center gap-1 rounded-full bg-sky-700 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-600 transition"
+          >
+            <X className="h-3 w-3" />
+            完了 (Esc)
+          </button>
+        </div>
+      )}
+
       {/* クリック接続・切り離しモード中のガイドバナー */}
       {connectMode && (
         <div className="pointer-events-auto absolute left-1/2 top-3 z-30 -translate-x-1/2 flex items-center gap-3 rounded-full border border-emerald-400/60 bg-emerald-950/95 px-4 py-1.5 text-xs text-emerald-100 shadow-xl">
@@ -230,6 +264,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
           return true;
         }}
         onNodeClick={(_e, node) => {
+          if (laneLinkTargetLaneId && node.data.kind !== 'lane') {
+            toggleNodeInLane(laneLinkTargetLaneId, node.id);
+            return;
+          }
           if (connectMode && node.data.kind !== 'lane') {
             handleConnectClickOnNode(node.id);
             return;

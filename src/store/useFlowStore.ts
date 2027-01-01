@@ -25,6 +25,7 @@ import {
 } from '../data/presets';
 import { NODE_KIND_META } from '../utils/colors';
 import { computeAutoLayout, resolveNodeOverlaps } from '../utils/autoLayout';
+import { findNodeIdsInsideLane, syncLinkedLanes } from '../utils/laneSync';
 
 const STORAGE_KEY = 'routeweaver_projects_v1';
 const ACTIVE_PROJECT_KEY = 'routeweaver_active_project_id_v1';
@@ -90,6 +91,7 @@ export interface FlowStoreState {
   selectedEdgeId: string | null;
   connectMode: boolean;
   connectSourceNodeId: string | null;
+  laneLinkTargetLaneId: string | null;
   pendingFocusNodeId: string | null;
   boardHistory: string[];
 
@@ -163,7 +165,7 @@ export interface FlowStoreState {
   deleteBoard: (boardId: string) => void;
   moveBoardOrder: (boardId: string, direction: 'up' | 'down') => void;
 
-  // Selection, Connect Mode & Filter
+  // Selection, Connect Mode, Lane Link Mode & Filter
   setSelectedNodeId: (id: string | null) => void;
   setSelectedEdgeId: (id: string | null) => void;
   setConnectMode: (enabled: boolean) => void;
@@ -172,6 +174,14 @@ export interface FlowStoreState {
   connectNodesDirect: (sourceId: string, targetId: string, label?: string) => void;
   disconnectBetweenNodes: (nodeA: string, nodeB: string) => void;
   disconnectAllNodeEdges: (nodeId: string) => void;
+
+  // Lane-Node Linking
+  startLaneLinkMode: (laneId: string | null) => void;
+  toggleNodeInLane: (laneId: string, nodeId: string) => void;
+  setLaneLinkedNodes: (laneId: string, nodeIds: string[]) => void;
+  linkNodesInsideLane: (laneId: string) => void;
+  fitLaneToLinkedNodes: (laneId: string) => void;
+  setLaneAutoFit: (laneId: string, enabled: boolean) => void;
 
   setSearchQuery: (q: string) => void;
   setFilterRouteTag: (tag: string) => void;
@@ -260,6 +270,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     selectedEdgeId: null,
     connectMode: false,
     connectSourceNodeId: null,
+    laneLinkTargetLaneId: null,
     pendingFocusNodeId: null,
     boardHistory: [],
     past: [],
@@ -302,6 +313,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           selectedEdgeId: null,
           connectMode: false,
           connectSourceNodeId: null,
+          laneLinkTargetLaneId: null,
           pendingFocusNodeId: null,
           boardHistory: [],
           past: [],
@@ -325,6 +337,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           selectedEdgeId: null,
           connectMode: false,
           connectSourceNodeId: null,
+          laneLinkTargetLaneId: null,
           boardHistory: [],
           past: [],
           future: [],
@@ -345,6 +358,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           selectedEdgeId: null,
           connectMode: false,
           connectSourceNodeId: null,
+          laneLinkTargetLaneId: null,
           boardHistory: [],
           past: [],
           future: [],
@@ -366,6 +380,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           selectedEdgeId: null,
           connectMode: false,
           connectSourceNodeId: null,
+          laneLinkTargetLaneId: null,
           boardHistory: [],
           past: [],
           future: [],
@@ -393,6 +408,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           selectedEdgeId: null,
           connectMode: false,
           connectSourceNodeId: null,
+          laneLinkTargetLaneId: null,
           boardHistory: [],
           past: [],
           future: [],
@@ -459,6 +475,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         selectedEdgeId: null,
         connectMode: false,
         connectSourceNodeId: null,
+        laneLinkTargetLaneId: null,
         pendingFocusNodeId: focusNodeId ?? null,
         boardHistory:
           recordHistory && prevBoardId !== boardId
@@ -522,6 +539,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         selectedNodeId: firstNodeId,
         selectedEdgeId: null,
         connectSourceNodeId: null,
+        laneLinkTargetLaneId: null,
         past: [],
         future: [],
       });
@@ -546,6 +564,13 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         data: {
           ...n.data,
           customValues: { ...n.data.customValues },
+          ...(n.data.laneLinkedNodeIds
+            ? {
+                laneLinkedNodeIds: n.data.laneLinkedNodeIds
+                  .map((oldId) => idMap.get(oldId))
+                  .filter((mapped): mapped is string => Boolean(mapped)),
+              }
+            : {}),
         },
       }));
 
@@ -571,7 +596,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         boards: [...p.boards, copy],
         activeBoardId: newId,
       }));
-      set({ selectedNodeId: null, selectedEdgeId: null, past: [], future: [] });
+      set({ selectedNodeId: null, selectedEdgeId: null, laneLinkTargetLaneId: null, past: [], future: [] });
       return newId;
     },
 
@@ -597,7 +622,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         boards: remaining,
         activeBoardId: nextActive,
       }));
-      set({ selectedNodeId: null, selectedEdgeId: null, past: [], future: [] });
+      set({ selectedNodeId: null, selectedEdgeId: null, laneLinkTargetLaneId: null, past: [], future: [] });
     },
 
     moveBoardOrder: (boardId, direction) => {
@@ -624,6 +649,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       set({
         connectMode: enabled,
         connectSourceNodeId: enabled ? get().selectedNodeId : null,
+        ...(enabled ? { laneLinkTargetLaneId: null } : {}),
       }),
 
     startConnectFromNode: (nodeId) =>
@@ -635,6 +661,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         return {
           connectMode: true,
           connectSourceNodeId: nodeId,
+          laneLinkTargetLaneId: null,
           selectedNodeId: nodeId,
           selectedEdgeId: null,
         };
@@ -723,6 +750,122 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       }));
     },
 
+    startLaneLinkMode: (laneId) =>
+      set((state) => {
+        if (!laneId || state.laneLinkTargetLaneId === laneId) {
+          return { laneLinkTargetLaneId: null };
+        }
+        return {
+          laneLinkTargetLaneId: laneId,
+          connectMode: false,
+          connectSourceNodeId: null,
+          selectedNodeId: laneId,
+          selectedEdgeId: null,
+        };
+      }),
+
+    toggleNodeInLane: (laneId, nodeId) => {
+      const board = get().getActiveBoard();
+      const lane = board.nodes.find((n) => n.id === laneId && n.data.kind === 'lane');
+      const target = board.nodes.find((n) => n.id === nodeId && n.data.kind !== 'lane');
+      if (!lane || !target) return;
+
+      get().pushSnapshot();
+      updateActiveBoard((b) => {
+        const updated = b.nodes.map((n) => {
+          if (n.id !== laneId) return n;
+          const prev = n.data.laneLinkedNodeIds ?? [];
+          const exists = prev.includes(nodeId);
+          const nextIds = exists
+            ? prev.filter((id) => id !== nodeId)
+            : [...prev, nodeId];
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              laneLinkedNodeIds: nextIds,
+              laneAutoFit: n.data.laneAutoFit ?? true,
+            },
+          };
+        });
+        return {
+          ...b,
+          nodes: syncLinkedLanes(updated),
+        };
+      });
+    },
+
+    setLaneLinkedNodes: (laneId, nodeIds) => {
+      const board = get().getActiveBoard();
+      const lane = board.nodes.find((n) => n.id === laneId && n.data.kind === 'lane');
+      if (!lane) return;
+
+      const validCardIds = new Set(
+        board.nodes.filter((n) => n.data.kind !== 'lane').map((n) => n.id)
+      );
+      const deduped = Array.from(new Set(nodeIds)).filter((id) =>
+        validCardIds.has(id)
+      );
+
+      get().pushSnapshot();
+      updateActiveBoard((b) => {
+        const updated = b.nodes.map((n) =>
+          n.id === laneId
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  laneLinkedNodeIds: deduped,
+                  laneAutoFit: n.data.laneAutoFit ?? true,
+                },
+              }
+            : n
+        );
+        return {
+          ...b,
+          nodes: syncLinkedLanes(updated),
+        };
+      });
+    },
+
+    linkNodesInsideLane: (laneId) => {
+      const board = get().getActiveBoard();
+      const lane = board.nodes.find((n) => n.id === laneId && n.data.kind === 'lane');
+      if (!lane) return;
+
+      const insideIds = findNodeIdsInsideLane(lane, board.nodes);
+      const merged = Array.from(
+        new Set([...(lane.data.laneLinkedNodeIds ?? []), ...insideIds])
+      );
+      get().setLaneLinkedNodes(laneId, merged);
+    },
+
+    fitLaneToLinkedNodes: (laneId) => {
+      const board = get().getActiveBoard();
+      const lane = board.nodes.find((n) => n.id === laneId && n.data.kind === 'lane');
+      if (!lane || !(lane.data.laneLinkedNodeIds?.length)) return;
+
+      get().pushSnapshot();
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: syncLinkedLanes(b.nodes, { forceLaneId: laneId }),
+      }));
+    },
+
+    setLaneAutoFit: (laneId, enabled) => {
+      updateActiveBoard((b) => {
+        const updated = b.nodes.map((n) =>
+          n.id === laneId
+            ? { ...n, data: { ...n.data, laneAutoFit: enabled } }
+            : n
+        );
+        return {
+          ...b,
+          nodes: enabled ? syncLinkedLanes(updated, { forceLaneId: laneId }) : updated,
+        };
+      });
+    },
+
     setSearchQuery: (q) => set({ searchQuery: q }),
     setFilterRouteTag: (tag) => set({ filterRouteTag: tag }),
     setFilterLocation: (loc) => set({ filterLocation: loc }),
@@ -795,10 +938,78 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     },
 
     onNodesChange: (changes) => {
-      updateActiveBoard((board) => ({
-        ...board,
-        nodes: changes.applyTo(board.nodes),
-      }));
+      const positionChanges = changes.getByType('position');
+      const dimensionChanges = changes.getByType('dimensions');
+      const removeChanges = changes.getByType('remove');
+
+      const hasPosition = positionChanges.length > 0;
+      const hasDimensions = dimensionChanges.length > 0;
+      const hasRemove = removeChanges.length > 0;
+
+      updateActiveBoard((board) => {
+        const prevPosMap = hasPosition
+          ? new Map(board.nodes.map((n) => [n.id, n.position]))
+          : null;
+
+        let nextNodes = changes.applyTo(board.nodes);
+
+        // リンク済みの枠をドラッグ移動したとき、リンク対象ノードも一緒に移動する
+        if (hasPosition && prevPosMap) {
+          const movedIds = new Set(positionChanges.map((c) => c.id));
+
+          const deltas = new Map<string, { dx: number; dy: number }>();
+          for (const node of nextNodes) {
+            if (node.data.kind !== 'lane') continue;
+            if (!movedIds.has(node.id)) continue;
+            if (node.data.laneAutoFit === false) continue;
+            const linkedIds = node.data.laneLinkedNodeIds;
+            if (!linkedIds || linkedIds.length === 0) continue;
+
+            const prevPos = prevPosMap.get(node.id);
+            if (!prevPos) continue;
+            const dx = node.position.x - prevPos.x;
+            const dy = node.position.y - prevPos.y;
+            if (dx === 0 && dy === 0) continue;
+
+            for (const childId of linkedIds) {
+              // すでに今回のドラッグ対象に含まれているノードは二重移動しない
+              if (movedIds.has(childId) || deltas.has(childId)) continue;
+              deltas.set(childId, { dx, dy });
+            }
+          }
+
+          if (deltas.size > 0) {
+            nextNodes = nextNodes.map((n) => {
+              const d = deltas.get(n.id);
+              if (!d) return n;
+              return {
+                ...n,
+                position: {
+                  x: n.position.x + d.dx,
+                  y: n.position.y + d.dy,
+                },
+              };
+            });
+          }
+        }
+
+        if (hasPosition || hasDimensions || hasRemove) {
+          nextNodes = syncLinkedLanes(nextNodes);
+        }
+
+        return {
+          ...board,
+          nodes: nextNodes,
+        };
+      });
+
+      if (hasRemove) {
+        const removedIds = new Set(removeChanges.map((c) => c.id));
+        const currentLaneLink = get().laneLinkTargetLaneId;
+        if (currentLaneLink && removedIds.has(currentLaneLink)) {
+          set({ laneLinkTargetLaneId: null });
+        }
+      }
     },
 
     onEdgesChange: (changes) => {
@@ -1072,6 +1283,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           ...orig.data,
           title: `${orig.data.title}（コピー）`,
           customValues: { ...orig.data.customValues },
+          ...(orig.data.kind === 'lane' ? { laneLinkedNodeIds: [] } : {}),
         },
       };
 
@@ -1083,34 +1295,48 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     },
 
     updateNodeData: (nodeId, patch) => {
-      updateActiveBoard((b) => ({
-        ...b,
-        nodes: b.nodes.map((n) =>
+      updateActiveBoard((b) => {
+        const updated = b.nodes.map((n) =>
           n.id === nodeId ? { ...n, data: { ...n.data, ...patch } } : n
-        ),
-      }));
+        );
+        const shouldSync =
+          'laneSubtitle' in patch ||
+          'laneLinkedNodeIds' in patch ||
+          'laneAutoFit' in patch ||
+          'minimized' in patch;
+        return {
+          ...b,
+          nodes: shouldSync ? syncLinkedLanes(updated) : updated,
+        };
+      });
     },
 
     toggleNodeMinimized: (nodeId) => {
-      updateActiveBoard((b) => ({
-        ...b,
-        nodes: b.nodes.map((n) =>
+      updateActiveBoard((b) => {
+        const updated = b.nodes.map((n) =>
           n.id === nodeId && n.data.kind !== 'lane'
             ? { ...n, data: { ...n.data, minimized: !n.data.minimized } }
             : n
-        ),
-      }));
+        );
+        return {
+          ...b,
+          nodes: syncLinkedLanes(updated),
+        };
+      });
     },
 
     setAllNodesMinimized: (minimized) => {
-      updateActiveBoard((b) => ({
-        ...b,
-        nodes: b.nodes.map((n) =>
+      updateActiveBoard((b) => {
+        const updated = b.nodes.map((n) =>
           n.data.kind !== 'lane'
             ? { ...n, data: { ...n.data, minimized } }
             : n
-        ),
-      }));
+        );
+        return {
+          ...b,
+          nodes: syncLinkedLanes(updated),
+        };
+      });
     },
 
     updateLaneDimensions: (nodeId, width, height) => {
@@ -1132,7 +1358,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       get().pushSnapshot();
       updateActiveBoard((b) => ({
         ...b,
-        nodes: b.nodes.filter((n) => n.id !== nodeId),
+        nodes: syncLinkedLanes(b.nodes.filter((n) => n.id !== nodeId)),
         edges: b.edges.filter(
           (e) => e.source !== nodeId && e.target !== nodeId
         ),
@@ -1141,6 +1367,8 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         selectedNodeId: state.selectedNodeId === nodeId ? null : state.selectedNodeId,
         connectSourceNodeId:
           state.connectSourceNodeId === nodeId ? null : state.connectSourceNodeId,
+        laneLinkTargetLaneId:
+          state.laneLinkTargetLaneId === nodeId ? null : state.laneLinkTargetLaneId,
       }));
     },
 
@@ -1183,7 +1411,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       get().pushSnapshot();
       updateActiveBoard((b) => ({
         ...b,
-        nodes: computeAutoLayout(b.nodes, b.edges, direction),
+        nodes: syncLinkedLanes(computeAutoLayout(b.nodes, b.edges, direction)),
       }));
     },
 
@@ -1191,7 +1419,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       get().pushSnapshot();
       updateActiveBoard((b) => ({
         ...b,
-        nodes: resolveNodeOverlaps(b.nodes),
+        nodes: syncLinkedLanes(resolveNodeOverlaps(b.nodes)),
       }));
     },
   };
