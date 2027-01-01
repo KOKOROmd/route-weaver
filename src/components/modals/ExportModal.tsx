@@ -1,3 +1,4 @@
+import { applySpoilers } from '../../utils/spoiler';
 import React, { useMemo, useState } from 'react';
 import {
   X,
@@ -37,14 +38,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   );
 
   const [mdScope, setMdScope] = useState<'active' | 'all'>('all');
+  const [spoilerSafe, setSpoilerSafe] = useState(true);
   const [includeMermaid, setIncludeMermaid] = useState(true);
   const [copied, setCopied] = useState(false);
   const [exportingImg, setExportingImg] = useState<'png' | 'svg' | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
 
   const markdownPreview = useMemo(
-    () => generateProjectMarkdown(project, mdScope, includeMermaid),
-    [project, mdScope, includeMermaid]
+    () => generateProjectMarkdown(project, mdScope, includeMermaid, spoilerSafe),
+    [project, mdScope, includeMermaid, spoilerSafe]
   );
 
   const safeFilename = (text: string) =>
@@ -63,7 +65,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     try {
       await exportBoardAsImage(
         canvasWrapperRef.current,
-        board.nodes,
+        applySpoilers(board).nodes,
         `${safeFilename(project.name)}_${safeFilename(board.name)}`,
         format,
         UI_THEMES[uiTheme].canvasBgHex
@@ -79,10 +81,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div className="theme-surface flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div>
-            <h2 className="text-base font-bold text-white">
+            <h2 className="text-base font-bold text-slate-50">
               書き出し・共有（画像 / Markdown / JSON保存）
             </h2>
             <p className="text-xs text-slate-400">
@@ -92,7 +94,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -187,6 +189,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     className="rounded border-slate-600 bg-slate-900"
                   />
                   <span>Mermaidフロー図を含める</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                  <input type="checkbox" checked={spoilerSafe} onChange={e => setSpoilerSafe(e.target.checked)} />
+                  非表示ノードを除外する（伏せ字を反映する）
                 </label>
               </div>
             </div>

@@ -710,7 +710,7 @@ export function createBlankProject(
             type: 'flowCard',
             position: { x: 160, y: 120 },
             data: {
-              kind: 'scene',
+              kind: 'start',
               title: '開始シーン',
               summary: 'ここから物語やアイデアのフローを広げていきましょう。',
               location: '',

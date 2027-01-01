@@ -1,3 +1,5 @@
+import { getHiddenNodeIds } from '../../utils/spoiler';
+import { resolveEdgeHandles } from '../../utils/autoLayout';
 import React, { useEffect, useMemo, useRef } from 'react';
 import {
   ReactFlow,
@@ -47,10 +49,22 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     [project]
   );
 
+  const hidden = useMemo(() => getHiddenNodeIds(board.nodes, board.edges), [board.nodes, board.edges]);
+  const hiddenKey = JSON.stringify([...hidden]);
+  const viewNodes = useMemo(() => board.nodes.map(n => hidden.has(n.id) ? { ...n, hidden: true } : n),
+    [board.nodes, hidden]);
+
   const onNodesChange = useFlowStore((s) => s.onNodesChange);
   const onEdgesChange = useFlowStore((s) => s.onEdgesChange);
   const onConnect = useFlowStore((s) => s.onConnect);
   const onReconnect = useFlowStore((s) => s.onReconnect);
+  const selectedNodeId = useFlowStore((s) => s.selectedNodeId);
+  const selectedEdgeId = useFlowStore((s) => s.selectedEdgeId);
+  const syncSelection = useFlowStore((s) => s.syncSelection);
+  useEffect(() => {
+    syncSelection();
+  }, [selectedNodeId, selectedEdgeId, board.id, hiddenKey, syncSelection]);
+
   const setSelectedNodeId = useFlowStore((s) => s.setSelectedNodeId);
   const setSelectedEdgeId = useFlowStore((s) => s.setSelectedEdgeId);
 
@@ -75,7 +89,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
 
   const sourceNodeTitle = useMemo(() => {
     if (!connectSourceNodeId) return null;
-    return board.nodes.find((n) => n.id === connectSourceNodeId)?.data.title ?? null;
+    const source = board.nodes.find(n => n.id === connectSourceNodeId);
+    return source?.data.spoilerMasked ? '???' : source?.data.title ?? null;
   }, [board.nodes, connectSourceNodeId]);
 
   const targetLinkLane = useMemo(() => {
@@ -88,7 +103,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     const timer = setTimeout(() => {
       if (pendingFocusNodeId) {
         const target = board.nodes.find((n) => n.id === pendingFocusNodeId);
-        if (target) {
+        if (hidden.has(pendingFocusNodeId)) {
+          fitView({ padding: 0.18, duration: 320 });
+        } else if (target) {
           setCenter(target.position.x + 145, target.position.y + 85, {
             zoom: 1.05,
             duration: 450,
@@ -106,7 +123,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     }, 40);
 
     return () => clearTimeout(timer);
-  }, [board.id, pendingFocusNodeId, board.nodes, setCenter, fitView, clearPendingFocus]);
+  }, [board.id, pendingFocusNodeId, board.nodes, hidden, setCenter, fitView, clearPendingFocus]);
 
   // Ctrl+Z / Ctrl+Y ＆ Escape（接続モード・枠リンクモード終了）ショートカット
   useEffect(() => {
@@ -151,23 +168,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
   const styledEdges: AppFlowEdge[] = useMemo(() => {
     const nodeMap = new Map(board.nodes.map((n) => [n.id, n]));
     return board.edges.map((edge) => {
-      const src = nodeMap.get(edge.source);
-      const tgt = nodeMap.get(edge.target);
-
-      let sourceHandle = edge.sourceHandle;
-      let targetHandle = edge.targetHandle;
-
-      if (!sourceHandle && !targetHandle && src && tgt) {
-        const dx = tgt.position.x - src.position.x;
-        const dy = tgt.position.y - src.position.y;
-        if (Math.abs(dx) > Math.abs(dy) * 1.15 && dx > 90) {
-          sourceHandle = 'right';
-          targetHandle = 'left';
-        } else {
-          sourceHandle = 'bottom';
-          targetHandle = 'top';
-        }
-      }
+      const { sourceHandle, targetHandle } = resolveEdgeHandles(edge, nodeMap, board.edges);
 
       const colorKey = edge.data?.color;
       const strokeHex = colorKey
@@ -178,6 +179,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
 
       return {
         ...edge,
+        ...(hidden.has(edge.source) || hidden.has(edge.target) ? { hidden: true } : {}),
         type: 'interactive',
         sourceHandle,
         targetHandle,
@@ -196,7 +198,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         },
       };
     });
-  }, [board.edges, board.nodes, palette]);
+  }, [board.edges, board.nodes, hidden, palette]);
 
   return (
     <div
@@ -231,7 +233,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
             {sourceNodeTitle ? (
               <>
                 接続元: <strong>「{sourceNodeTitle}」</strong> → 相手ノードをクリックで
-                <strong>接続</strong>（接続済みなら<strong>切り離し</strong>）
+                <strong>線を追加</strong>（切り離しは相手の赤いボタン）
               </>
             ) : (
               <>接続元にしたいノードをクリックしてください</>
@@ -249,7 +251,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
       )}
 
       <ReactFlow
-        nodes={board.nodes}
+        multiSelectionKeyCode={['Control', 'Meta', 'Shift']}
+        elementsSelectable={!connectMode}
+        nodes={viewNodes}
         edges={styledEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
@@ -259,8 +263,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         onReconnect={onReconnect}
         edgesReconnectable
         onNodeDragStart={() => pushSnapshot()}
-        onBeforeDelete={async () => {
-          pushSnapshot();
+        onBeforeDelete={async ({ nodes, edges }) => {
+          if (nodes.length || edges.length) pushSnapshot();
           return true;
         }}
         onNodeClick={(_e, node) => {
@@ -272,9 +276,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
             handleConnectClickOnNode(node.id);
             return;
           }
-          setSelectedNodeId(node.id);
+          if (!_e.ctrlKey && !_e.metaKey && !_e.shiftKey) setSelectedNodeId(node.id);
         }}
-        onEdgeClick={(_e, edge) => setSelectedEdgeId(edge.id)}
+        onEdgeClick={(e, edge) => {
+          if (!e.ctrlKey && !e.metaKey && !e.shiftKey) setSelectedEdgeId(edge.id);
+        }}
         onPaneClick={() => {
           setSelectedNodeId(null);
           setSelectedEdgeId(null);

@@ -1,3 +1,4 @@
+import { applySpoilers } from '../../utils/spoiler';
 import React, { useMemo, useState } from 'react';
 import {
   FolderKanban,
@@ -15,7 +16,8 @@ import {
 } from 'lucide-react';
 import { useFlowStore } from '../../store/useFlowStore';
 import { ACCENT_COLORS, UI_THEMES } from '../../utils/colors';
-import type { AccentColor, FlowProject, ProjectDomainPreset } from '../../types/flowchart';
+import { normalizeProject } from '../../utils/normalizeProject';
+import type { AccentColor, ProjectDomainPreset } from '../../types/flowchart';
 import { CUSTOM_FIELD_PRESETS } from '../../data/presets';
 
 interface LeftSidebarProps {
@@ -79,7 +81,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
     }[] = [];
     for (const b of project.boards) {
       if (b.id === project.activeBoardId) continue;
-      for (const n of b.nodes) {
+      for (const n of applySpoilers(b).nodes) {
         if (n.data.linkedBoardId === project.activeBoardId) {
           results.push({
             sourceBoardId: b.id,
@@ -99,8 +101,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as FlowProject;
-        if (parsed && Array.isArray(parsed.boards) && parsed.name) {
+        const parsed = normalizeProject(JSON.parse(String(reader.result)));
+        if (parsed) {
           importProjectJson(parsed);
         } else {
           alert('有効なプロジェクトJSONファイルではありません。');
@@ -512,8 +514,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
       {/* 新規プロジェクト作成モーダル */}
       {showNewProjModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 text-slate-100">
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4">
-            <h2 className="text-base font-bold text-white">新規プロジェクトを作成</h2>
+          <div className="theme-surface text-slate-100 w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4">
+            <h2 className="text-base font-bold text-slate-50">新規プロジェクトを作成</h2>
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -525,7 +527,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
                   placeholder="例: 新作RPGシナリオ / クトゥルフ探索卓 / 第1期プロット"
                   value={newProjName}
                   onChange={(e) => setNewProjName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-50 outline-none focus:border-indigo-500"
                 />
               </div>
               <div>
@@ -544,7 +546,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
                           onClick={() => setNewProjPreset(key)}
                           className={`rounded-xl border px-3 py-2 text-left transition ${
                             active
-                              ? 'border-indigo-500 bg-indigo-950/60 text-white'
+                              ? 'border-indigo-500 bg-indigo-950/60 text-slate-50'
                               : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
                           }`}
                         >

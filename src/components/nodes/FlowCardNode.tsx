@@ -1,6 +1,9 @@
+import { applySpoilers, countHiddenAfter, expandAll, expandOneStep, getHiddenNodeIds, maskNodeData } from '../../utils/spoiler';
 import React, { memo, useMemo, useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
+  Play,
+  Save,
   Clapperboard,
   GitBranch,
   ShieldCheck,
@@ -18,12 +21,16 @@ import {
   Maximize2,
   Link2,
   Unlink,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import type { AppFlowNode, FlowNodeKind } from '../../types/flowchart';
 import { ACCENT_COLORS, NODE_KIND_META, UI_THEMES } from '../../utils/colors';
 import { useFlowStore } from '../../store/useFlowStore';
+import { formatSaveInfo, saveShortNumber } from '../../utils/saveInfo';
 
 const KIND_ICONS: Record<FlowNodeKind, React.ComponentType<{ className?: string }>> = {
+  start: Play,
   scene: Clapperboard,
   branch: GitBranch,
   condition: ShieldCheck,
@@ -34,11 +41,18 @@ const KIND_ICONS: Record<FlowNodeKind, React.ComponentType<{ className?: string 
 };
 
 export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) => {
+  const view = data.spoilerMasked ? maskNodeData(data) : data;
+  const setSpoiler = useFlowStore(s => s.setSpoiler);
+  const applySpoilerChange = useFlowStore(s => s.applySpoilerChange);
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
-  const theme = ACCENT_COLORS[data.color] ?? ACCENT_COLORS.indigo;
-  const kindMeta = NODE_KIND_META[data.kind] ?? NODE_KIND_META.scene;
-  const Icon = KIND_ICONS[data.kind] ?? Clapperboard;
+  const theme = ACCENT_COLORS[view.color] ?? ACCENT_COLORS.indigo;
+  const saveInfo = formatSaveInfo(view);
+  const num = saveShortNumber(view.saveNumber);
+  const saveFocus = useFlowStore(s => s.saveFocus);
+  const disconnectBetweenNodes = useFlowStore(s => s.disconnectBetweenNodes);
+  const kindMeta = NODE_KIND_META[view.kind] ?? NODE_KIND_META.scene;
+  const Icon = KIND_ICONS[view.kind] ?? Clapperboard;
 
   const project = useFlowStore((s) =>
     s.projects.find((p) => p.id === s.activeProjectId) ?? s.projects[0]
@@ -60,19 +74,33 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const laneLinkTargetLaneId = useFlowStore((s) => s.laneLinkTargetLaneId);
 
   const addConnectedChild = useFlowStore((s) => s.addConnectedChild);
-  const addBranchPair = useFlowStore((s) => s.addBranchPair);
+  const addBranches = useFlowStore((s) => s.addBranches);
+  const [branchCount, setBranchCount] = useState('2');
+  const addChoices = () => addBranches(id, 'down', Number(branchCount));
   const setActiveBoard = useFlowStore((s) => s.setActiveBoard);
   const updateNodeData = useFlowStore((s) => s.updateNodeData);
   const toggleNodeMinimized = useFlowStore((s) => s.toggleNodeMinimized);
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const startTitleEdit = () => {
+    setDraftTitle(view.title);
+    setIsEditingTitle(true);
+  };
 
   const linkedBoard = data.linkedBoardId
     ? project.boards.find((b) => b.id === data.linkedBoardId)
     : undefined;
+  const toggleBranch = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setSpoiler([id], { branchCollapsed: !view.branchCollapsed });
+  };
+  const hiddenCount = useMemo(() => view.branchCollapsed
+    ? countHiddenAfter(board.nodes, board.edges, id, getHiddenNodeIds(board.nodes, board.edges))
+    : 0, [board.nodes, board.edges, id, view.branchCollapsed]);
   const linkedNode =
-    linkedBoard && data.linkedNodeId
-      ? linkedBoard.nodes.find((n) => n.id === data.linkedNodeId)
+    linkedBoard && view.linkedNodeId
+      ? applySpoilers(linkedBoard).nodes.find((n) => n.id === data.linkedNodeId)
       : undefined;
 
   // 枠リンク選択モード中の状態判定
@@ -85,15 +113,15 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
 
   // 接続モード中の状態判定
   const isConnectSource = connectMode && connectSourceNodeId === id;
-  const isAlreadyConnectedToSource = useMemo(() => {
+  const connectionCount = useMemo(() => {
     if (!connectMode || !connectSourceNodeId || connectSourceNodeId === id) {
-      return false;
+      return 0;
     }
-    return board.edges.some(
+    return board.edges.filter(
       (e) =>
         (e.source === connectSourceNodeId && e.target === id) ||
         (e.source === id && e.target === connectSourceNodeId)
-    );
+    ).length;
   }, [connectMode, connectSourceNodeId, id, board.edges]);
 
   // 検索・フィルタ一致判定
@@ -102,42 +130,44 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
     filterRouteTag.trim() !== '' ||
     filterLocation.trim() !== '';
 
-  let matchesFilter = true;
+  let matchesFilter = !view.spoilerMasked;
   if (searchQuery.trim()) {
     const q = searchQuery.toLowerCase();
-    const customText = Object.values(data.customValues ?? {})
+    const customText = Object.values(view.customValues ?? {})
       .map(String)
       .join(' ')
       .toLowerCase();
     const haystack = [
-      data.title,
-      data.summary,
-      data.location,
-      data.timeLabel,
-      data.seasonOrPhase,
-      data.routeTag,
+      view.title,
+      view.summary,
+      view.location,
+      view.timeLabel,
+      view.saveNumber,
+      view.saveTiming,
+      view.seasonOrPhase,
+      view.routeTag,
       customText,
     ]
       .join(' ')
       .toLowerCase();
     if (!haystack.includes(q)) matchesFilter = false;
   }
-  if (filterRouteTag && data.routeTag !== filterRouteTag) {
+  if (filterRouteTag && view.routeTag !== filterRouteTag) {
     matchesFilter = false;
   }
-  if (filterLocation && data.location !== filterLocation) {
+  if (filterLocation && view.location !== filterLocation) {
     matchesFilter = false;
   }
 
   const visibleCustomFields = project.customFields.filter((cf) => {
     if (!cf.showOnCard) return false;
-    const val = data.customValues?.[cf.id];
+    const val = view.customValues?.[cf.id];
     return val !== undefined && val !== '' && val !== false;
   });
 
-  const dimmed = hasActiveFilter && !matchesFilter;
+  const dimmed = (hasActiveFilter && !matchesFilter) || (saveFocus && !saveInfo);
   const highlighted = hasActiveFilter && matchesFilter;
-  const isMinimized = Boolean(data.minimized);
+  const isMinimized = Boolean(view.minimized);
 
   const cardBg = isLight ? theme.lightBg : theme.bg;
   const cardBorder = isLight ? theme.lightBorder : theme.border;
@@ -151,7 +181,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
 
   return (
     <div
-      className={`group relative ${
+      className={`group relative ${saveInfo ? `outline-double outline-4 outline-offset-3 ${isLight ? 'outline-rose-600' : 'outline-rose-400'}` : ''} ${
         isMinimized ? 'w-[235px]' : 'w-[292px]'
       } rounded-xl border transition-all duration-150 ${cardBg} ${cardBorder} ${
         isLaneLinkMode && isLinkedToTargetLane
@@ -160,8 +190,8 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           ? 'hover:ring-3 hover:ring-sky-400 cursor-pointer'
           : isConnectSource
           ? 'ring-3 ring-emerald-400 shadow-[0_0_28px_rgba(16,185,129,0.45)]'
-          : connectMode && connectSourceNodeId && isAlreadyConnectedToSource
-          ? 'ring-2 ring-rose-400/80 hover:ring-rose-500 cursor-pointer'
+          : connectMode && connectSourceNodeId && connectionCount
+          ? 'ring-2 ring-rose-400/80 hover:ring-emerald-400 cursor-pointer'
           : connectMode && connectSourceNodeId
           ? 'hover:ring-3 hover:ring-emerald-400 cursor-pointer'
           : selected
@@ -169,10 +199,23 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           : highlighted
           ? 'ring-2 ring-amber-400 shadow-[0_0_22px_rgba(245,158,11,0.32)]'
           : isLight
-          ? 'shadow-md shadow-slate-900/8 hover:border-slate-400'
+          ? 'shadow-md shadow-slate-900/8 hover:shadow-lg hover:shadow-slate-900/15'
           : 'shadow-lg shadow-black/40 hover:border-slate-400/70'
       } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
     >
+      {saveInfo && (
+        <>
+          {!(connectMode && connectSourceNodeId) && (
+            <span className="pointer-events-none absolute -top-4 right-2 z-10 max-w-[120px] truncate rounded border border-white bg-rose-600 px-1.5 text-xs font-black text-white">
+              {num ? `SAVE ${num}` : 'SAVE'}
+            </span>
+          )}
+          <span className="pointer-events-none absolute right-full mr-2 -top-1 flex w-[26px] flex-col items-center rounded-full bg-rose-600 py-1 text-white">
+            <Save className="h-3.5 w-3.5" />
+            <span className="max-w-full truncate text-[8.5px] font-bold">{num || 'SAVE'}</span>
+          </span>
+        </>
+      )}
       {/* 4方向の大きめ接続ハンドル（ドラッグでも簡単に線をつなげる） */}
       <Handle
         type="target"
@@ -224,11 +267,17 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               <Link2 className="h-2.5 w-2.5" />
               接続元（相手をクリック）
             </span>
-          ) : isAlreadyConnectedToSource ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+          ) : connectionCount ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                disconnectBetweenNodes(connectSourceNodeId, id);
+              }}
+              className="nodrag pointer-events-auto inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
               <Unlink className="h-2.5 w-2.5" />
-              クリックで切り離す
-            </span>
+              切り離す（{connectionCount}本）
+            </button>
           ) : (
             <span className="hidden group-hover:inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
               <Link2 className="h-2.5 w-2.5" />
@@ -243,7 +292,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
         className={`flex items-center justify-between gap-1 ${
           isMinimized ? 'rounded-t-xl' : 'rounded-t-xl'
         } border-b ${
-          isLight ? 'border-slate-200/90' : 'border-white/10'
+          isLight ? 'border-black/10' : 'border-white/10'
         } px-2.5 py-1.5 ${headerBg}`}
       >
         <div className="flex items-center gap-1.5 min-w-0">
@@ -254,15 +303,15 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {data.routeTag && !isMinimized && (
+          {view.routeTag && !isMinimized && (
             <span
               className={`inline-flex max-w-[105px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-medium border ${
                 isLight ? 'border-black/10' : 'border-white/10'
               } ${badgeBg} ${badgeText}`}
-              title={`ルート: ${data.routeTag}`}
+              title={`ルート: ${view.routeTag}`}
             >
               <Tag className="h-2.5 w-2.5 shrink-0" />
-              <span className="truncate">{data.routeTag}</span>
+              <span className="truncate">{view.routeTag}</span>
             </span>
           )}
 
@@ -278,13 +327,19 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               isConnectSource
                 ? 'bg-emerald-600 text-white'
                 : isLight
-                ? 'text-slate-500 hover:bg-slate-200 hover:text-indigo-600'
+                ? 'text-slate-700 hover:bg-white/70 hover:text-indigo-700'
                 : 'text-slate-400 hover:bg-slate-700 hover:text-emerald-300'
             }`}
           >
             <Link2 className="h-3 w-3" />
           </button>
 
+          {(view.branchCollapsed || board.edges.some(e => e.source === id)) && (
+            <button type="button" onClick={toggleBranch} title={view.branchCollapsed ? '展開' : '以降を非表示'}
+              className={`nodrag rounded p-1 ${badgeText} ${isLight ? 'hover:bg-white/70' : 'hover:bg-slate-700'}`}>
+              {view.branchCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+          )}
           {/* 最小表示 / 通常表示 切り替えボタン */}
           <button
             type="button"
@@ -295,7 +350,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
             title={isMinimized ? '詳細表示に戻す' : '最小表示に折りたたむ'}
             className={`nodrag rounded p-1 transition ${
               isLight
-                ? 'text-slate-500 hover:bg-slate-200 hover:text-slate-900'
+                ? 'text-slate-700 hover:bg-white/70 hover:text-slate-900'
                 : 'text-slate-400 hover:bg-slate-700 hover:text-white'
             }`}
           >
@@ -312,31 +367,36 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
       {isMinimized ? (
         <div className="px-2.5 py-2 space-y-1">
           <div className="flex items-center justify-between gap-1.5">
-            {isEditingTitle ? (
-              <input
-                type="text"
+            {isEditingTitle && !view.spoilerMasked ? (
+              <textarea
+                rows={draftTitle.split(/\r\n?|\n/).length}
                 autoFocus
-                value={data.title}
-                onChange={(e) => updateNodeData(id, { title: e.target.value })}
+                value={draftTitle}
+                onChange={(e) => {
+                  setDraftTitle(e.target.value);
+                  updateNodeData(id, { title: e.target.value });
+                }}
                 onBlur={() => setIsEditingTitle(false)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === 'Escape') {
+                  if (e.nativeEvent.isComposing) return;
+                  if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Escape') {
+                    e.preventDefault();
                     setIsEditingTitle(false);
                   }
                 }}
-                className={`nodrag w-full rounded px-1.5 py-0.5 text-xs font-bold outline-none ring-1 ring-indigo-400 ${
-                  isLight ? 'bg-slate-100 text-slate-900' : 'bg-slate-800 text-white'
+                className={`nodrag nowheel resize-none w-full rounded px-1.5 py-0.5 text-xs font-bold outline-none ring-1 ring-indigo-400 ${
+                  isLight ? 'bg-white/90 text-slate-900' : 'bg-slate-800 text-white'
                 }`}
               />
             ) : (
               <div
-                onDoubleClick={() => setIsEditingTitle(true)}
-                title={`${data.title}\n（ダブルクリックでタイトル編集）`}
+                onDoubleClick={view.spoilerMasked ? undefined : startTitleEdit}
+                title={view.spoilerMasked ? undefined : `${view.title}\n（ダブルクリックでタイトル編集）`}
                 className={`truncate text-xs font-bold cursor-text ${
                   isLight ? 'text-slate-800' : 'text-slate-100'
                 }`}
               >
-                {data.title || '（無題）'}
+                {view.title || '（無題）'}
               </div>
             )}
 
@@ -347,36 +407,49 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
                   e.stopPropagation();
                   setActiveBoard(linkedBoard.id, data.linkedNodeId);
                 }}
-                title={`遷移先: ${linkedBoard.name} へジャンプ`}
-                className="nodrag shrink-0 rounded bg-violet-500/20 p-1 text-violet-500 hover:bg-violet-500 hover:text-white transition"
+                title={view.spoilerMasked ? '???' : `遷移先: ${linkedBoard.name} へジャンプ`}
+                className={`nodrag shrink-0 rounded p-1 hover:text-white transition ${
+                  isLight
+                    ? 'bg-white/70 text-violet-800 hover:bg-violet-700'
+                    : 'bg-violet-500/20 text-violet-500 hover:bg-violet-500'
+                }`}
               >
                 <ExternalLink className="h-3 w-3" />
               </button>
             )}
           </div>
 
-          {(data.timeLabel || data.location) && (
+          {(view.timeLabel || view.location) && (
             <div className="flex items-center gap-1.5 text-[10px]">
-              {data.timeLabel && (
+              {view.timeLabel && (
                 <span
                   className={`inline-flex items-center gap-0.5 truncate ${
-                    isLight ? 'text-amber-700' : 'text-amber-300'
+                    isLight ? 'text-amber-900' : 'text-amber-300'
                   }`}
                 >
                   <Clock className="h-2.5 w-2.5 shrink-0" />
-                  <span className="max-w-[95px] truncate">{data.timeLabel}</span>
+                  <span className="max-w-[95px] truncate">{view.timeLabel}</span>
                 </span>
               )}
-              {data.location && (
+              {view.location && (
                 <span
                   className={`inline-flex items-center gap-0.5 truncate ${
-                    isLight ? 'text-emerald-700' : 'text-emerald-300'
+                    isLight ? 'text-emerald-900' : 'text-emerald-300'
                   }`}
                 >
                   <MapPin className="h-2.5 w-2.5 shrink-0" />
-                  <span className="max-w-[95px] truncate">{data.location}</span>
+                  <span className="max-w-[95px] truncate">{view.location}</span>
                 </span>
               )}
+            </div>
+          )}
+          {saveInfo && (
+            <div
+              className={`flex items-center gap-1 text-[10px] ${isLight ? 'text-rose-900' : 'text-rose-300'}`}
+              title={`セーブ: ${saveInfo}`}
+            >
+              <Save className="h-2.5 w-2.5 shrink-0" />
+              <span className="min-w-0 truncate">セーブ: {saveInfo}</span>
             </div>
           )}
         </div>
@@ -384,56 +457,56 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
         /* ===== 通常表示モード ===== */
         <>
           {/* 場所・時間（ターン数・季節・話数）専用バー */}
-          {(data.location || data.timeLabel || data.seasonOrPhase) && (
+          {(view.location || view.timeLabel || view.seasonOrPhase) && (
             <div
               className={`flex flex-wrap items-center gap-1.5 border-b px-3 py-1.5 text-[11px] ${
                 isLight
-                  ? 'border-slate-200 bg-slate-50/90'
+                  ? 'border-black/10 bg-white/55'
                   : 'border-slate-800/90 bg-slate-950/60'
               }`}
             >
-              {data.location && (
+              {view.location && (
                 <span
                   className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 border ${
                     isLight
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      ? 'bg-white/90 text-emerald-800 border-emerald-300'
                       : 'bg-slate-800/90 text-emerald-300 border-emerald-500/20'
                   }`}
-                  title={`${project.locationAxisLabel}: ${data.location}`}
+                  title={`${project.locationAxisLabel}: ${view.location}`}
                 >
                   <MapPin
                     className={`h-3 w-3 shrink-0 ${
                       isLight ? 'text-emerald-600' : 'text-emerald-400'
                     }`}
                   />
-                  <span className="max-w-[125px] truncate">{data.location}</span>
+                  <span className="max-w-[125px] truncate">{view.location}</span>
                 </span>
               )}
-              {data.timeLabel && (
+              {view.timeLabel && (
                 <span
                   className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 border ${
                     isLight
-                      ? 'bg-amber-50 text-amber-900 border-amber-200'
+                      ? 'bg-white/90 text-amber-900 border-amber-300'
                       : 'bg-slate-800/90 text-amber-200 border-amber-500/20'
                   }`}
-                  title={`${project.timeAxisLabel}: ${data.timeLabel}`}
+                  title={`${project.timeAxisLabel}: ${view.timeLabel}`}
                 >
                   <Clock
                     className={`h-3 w-3 shrink-0 ${
                       isLight ? 'text-amber-600' : 'text-amber-400'
                     }`}
                   />
-                  <span className="max-w-[120px] truncate">{data.timeLabel}</span>
+                  <span className="max-w-[120px] truncate">{view.timeLabel}</span>
                 </span>
               )}
-              {data.seasonOrPhase && (
+              {view.seasonOrPhase && (
                 <span
                   className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 border ${
                     isLight
-                      ? 'bg-sky-50 text-sky-800 border-sky-200'
+                      ? 'bg-white/90 text-sky-800 border-sky-300'
                       : 'bg-slate-800/90 text-sky-200 border-sky-500/20'
                   }`}
-                  title={`${project.phaseAxisLabel}: ${data.seasonOrPhase}`}
+                  title={`${project.phaseAxisLabel}: ${view.seasonOrPhase}`}
                 >
                   <Sparkles
                     className={`h-2.5 w-2.5 shrink-0 ${
@@ -441,50 +514,69 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
                     }`}
                   />
                   <span className="max-w-[110px] truncate">
-                    {data.seasonOrPhase}
+                    {view.seasonOrPhase}
                   </span>
                 </span>
               )}
             </div>
           )}
 
+          {saveInfo && (
+            <div
+              className={`flex items-center gap-1 px-3 py-1 text-[11px] border-b ${
+                isLight
+                  ? 'bg-white/70 text-rose-900 border-black/10'
+                  : 'bg-slate-950/60 text-rose-200 border-slate-800/90'
+              }`}
+              title={`セーブ: ${saveInfo}`}
+            >
+              <Save className="h-3 w-3 shrink-0" />
+              <span className="min-w-0 truncate">セーブ: {saveInfo}</span>
+            </div>
+          )}
+
           {/* メイン本文：タイトル・概要 */}
           <div className="px-3 py-2.5 space-y-1.5">
-            {isEditingTitle ? (
-              <input
-                type="text"
+            {isEditingTitle && !view.spoilerMasked ? (
+              <textarea
+                rows={draftTitle.split(/\r\n?|\n/).length}
                 autoFocus
-                value={data.title}
-                onChange={(e) => updateNodeData(id, { title: e.target.value })}
+                value={draftTitle}
+                onChange={(e) => {
+                  setDraftTitle(e.target.value);
+                  updateNodeData(id, { title: e.target.value });
+                }}
                 onBlur={() => setIsEditingTitle(false)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === 'Escape') {
+                  if (e.nativeEvent.isComposing) return;
+                  if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Escape') {
+                    e.preventDefault();
                     setIsEditingTitle(false);
                   }
                 }}
-                className={`nodrag w-full rounded px-2 py-0.5 text-sm font-bold outline-none ring-1 ring-indigo-400 ${
-                  isLight ? 'bg-slate-100 text-slate-900' : 'bg-slate-800 text-white'
+                className={`nodrag nowheel resize-none w-full rounded px-2 py-0.5 text-sm font-bold outline-none ring-1 ring-indigo-400 ${
+                  isLight ? 'bg-white/90 text-slate-900' : 'bg-slate-800 text-white'
                 }`}
               />
             ) : (
               <div
-                onDoubleClick={() => setIsEditingTitle(true)}
-                title="ダブルクリックでタイトルを直接編集"
-                className={`text-[13.5px] font-bold leading-snug cursor-text ${
+                onDoubleClick={view.spoilerMasked ? undefined : startTitleEdit}
+                title={view.spoilerMasked ? undefined : 'ダブルクリックでタイトルを直接編集'}
+                className={`whitespace-pre-wrap break-words text-[13.5px] font-bold leading-snug cursor-text ${
                   isLight ? 'text-slate-900' : 'text-slate-100'
                 }`}
               >
-                {data.title || '（無題のノード）'}
+                {view.title || '（無題のノード）'}
               </div>
             )}
 
-            {data.summary && (
+            {view.summary && (
               <p
                 className={`line-clamp-3 text-xs leading-relaxed whitespace-pre-line ${
-                  isLight ? 'text-slate-600' : 'text-slate-300/90'
+                  isLight ? 'text-slate-700' : 'text-slate-300/90'
                 }`}
               >
-                {data.summary}
+                {view.summary}
               </p>
             )}
 
@@ -492,7 +584,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
             {visibleCustomFields.length > 0 && (
               <div className="flex flex-wrap gap-1 pt-1">
                 {visibleCustomFields.map((cf) => {
-                  const val = data.customValues?.[cf.id];
+                  const val = view.customValues?.[cf.id];
                   const display =
                     typeof val === 'boolean'
                       ? val
@@ -505,7 +597,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
                       key={cf.id}
                       className={`inline-block max-w-full truncate rounded border px-1.5 py-0.5 text-[10.5px] ${
                         isLight
-                          ? 'bg-slate-100 border-slate-200 text-slate-700'
+                          ? 'bg-white/70 border-black/10 text-slate-800'
                           : 'bg-slate-800/90 border-slate-700/80 text-slate-300'
                       }`}
                       title={display}
@@ -525,14 +617,15 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
                   e.stopPropagation();
                   setActiveBoard(linkedBoard.id, data.linkedNodeId);
                 }}
+                title={view.spoilerMasked ? '???' : undefined}
                 className={`nodrag mt-1.5 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium transition ${
                   isLight
-                    ? 'border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100'
+                    ? 'border-violet-400 bg-white/80 text-violet-900 hover:bg-violet-100'
                     : 'border-violet-400/40 bg-violet-500/15 text-violet-200 hover:bg-violet-500/30 hover:border-violet-300'
                 }`}
               >
                 <span className="truncate">
-                  ↪ {linkedBoard.name}
+                  ↪ {view.spoilerMasked ? '???' : linkedBoard.name}
                   {linkedNode ? ` / ${linkedNode.data.title}` : ''}
                 </span>
                 <ExternalLink className="h-3.5 w-3.5 shrink-0" />
@@ -541,14 +634,15 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           </div>
 
           {/* ワンクリック派生ノード追加クイックバー（選択時またはホバー時） */}
+          {!view.branchCollapsed && !view.spoilerMasked && (
           <div
-            className={`nodrag flex items-center justify-end gap-1 border-t px-2 py-1 rounded-b-xl transition-opacity ${
+            className={`nodrag flex items-center justify-end gap-1 whitespace-nowrap border-t px-2 py-1 rounded-b-xl transition-opacity focus-within:opacity-100 ${
               isLight
-                ? 'border-slate-200/80 bg-slate-50/80'
+                ? 'border-black/10 bg-white/55'
                 : 'border-slate-800/80 bg-slate-950/50'
             } ${selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
           >
-            <span className="mr-auto text-[10px] text-slate-500 pl-1">
+            <span className={`mr-auto text-[10px] pl-1 ${isLight ? 'text-slate-700' : 'text-slate-500'}`}>
               次を追加:
             </span>
             <button
@@ -560,7 +654,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               title="下に接続ノードを追加"
               className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] transition ${
                 isLight
-                  ? 'bg-slate-200/80 text-slate-700 hover:bg-indigo-600 hover:text-white'
+                  ? 'bg-white/90 text-slate-800 hover:bg-indigo-600 hover:text-white'
                   : 'bg-slate-800 text-slate-200 hover:bg-indigo-600 hover:text-white'
               }`}
             >
@@ -576,31 +670,62 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               title="右に接続ノードを追加"
               className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] transition ${
                 isLight
-                  ? 'bg-slate-200/80 text-slate-700 hover:bg-indigo-600 hover:text-white'
+                  ? 'bg-white/90 text-slate-800 hover:bg-indigo-600 hover:text-white'
                   : 'bg-slate-800 text-slate-200 hover:bg-indigo-600 hover:text-white'
               }`}
             >
               <ArrowRight className="h-3 w-3" />
               右へ
             </button>
+            <input
+              type="number"
+              min={2}
+              max={12}
+              aria-label="分岐数"
+              value={branchCount}
+              onChange={(e) => setBranchCount(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  addChoices();
+                }
+              }}
+              className={`nodrag w-11 shrink-0 rounded border px-1 text-[11px] leading-5 ${
+                isLight ? 'border-slate-400 bg-white text-slate-900' : 'border-slate-500 bg-slate-800 text-white'
+              }`}
+            />
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                addBranchPair(id, 'down');
+                addChoices();
               }}
-              title="2分岐（選択肢A/B）をまとめて追加"
+              title="指定した数の分岐をまとめて追加（2〜12）"
               className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] transition ${
                 isLight
-                  ? 'bg-amber-100 text-amber-800 hover:bg-amber-600 hover:text-white'
+                  ? 'bg-amber-100 text-amber-900 hover:bg-amber-700 hover:text-white'
                   : 'bg-slate-800 text-amber-200 hover:bg-amber-600 hover:text-white'
               }`}
             >
               <Split className="h-3 w-3" />
-              2分岐
+              分岐
             </button>
           </div>
+          )}
         </>
+      )}
+      {view.branchCollapsed && (
+        <div className={`absolute -bottom-3 left-2 z-10 flex items-center gap-2 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold shadow ${cardBorder} ${badgeText} ${isLight ? 'bg-white' : 'bg-slate-900'}`}>
+          +{hiddenCount}件
+          {([['1段展開', expandOneStep], ['全展開', expandAll]] as const).map(([label, expand]) => (
+            <button key={label} type="button" className="nodrag hover:underline" onClick={e => {
+              e.stopPropagation();
+              applySpoilerChange((nodes, edges) => expand(nodes, edges, id));
+            }}>{label}</button>
+          ))}
+        </div>
       )}
     </div>
   );

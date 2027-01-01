@@ -1,6 +1,7 @@
 import type { Node, Edge } from '@xyflow/react';
 
 export type FlowNodeKind =
+  | 'start'      // フローやルートの起点
   | 'scene'      // 通常シーン・イベント・タスク
   | 'branch'     // 選択肢・分岐ポイント
   | 'condition'  // 条件判定・TRPGダイス/技能判定・フラグチェック
@@ -38,12 +39,16 @@ export interface FlowNodeData extends Record<string, unknown> {
   summary: string;
   // 場所・時間（ターン数、季節、時刻、話数など汎用）専用エリア
   location: string;
+  saveNumber?: string;
+  saveTiming?: string;
   timeLabel: string;         // 例: "Turn 1", "春・1日目 朝", "第1話 冒頭", "14:00"
   seasonOrPhase: string;     // 例: "春", "探索フェーズ", "第1章", "昼" など補助時間軸
   routeTag: string;          // 例: "共通", "聖女ルート", "勇者ルート" などノード単位のルートタグ
   color: AccentColor;
   // 最小表示（コンパクト折りたたみ）フラグ
   minimized?: boolean;
+  branchCollapsed?: boolean;
+  spoilerMasked?: boolean;
   // 別ボード（別ルート・別話数）へのジャンプリンク
   linkedBoardId?: string;
   linkedNodeId?: string;

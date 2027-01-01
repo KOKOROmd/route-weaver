@@ -1,3 +1,4 @@
+import { applySpoilers } from '../../utils/spoiler';
 import React, { useMemo } from 'react';
 import { X, Network, ArrowRight, ExternalLink, MapPin, Clock } from 'lucide-react';
 import { useFlowStore } from '../../store/useFlowStore';
@@ -28,10 +29,11 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
       toNodeTitle?: string;
     }[] = [];
 
-    for (const b of project.boards) {
+    const boards = project.boards.map(applySpoilers);
+    for (const b of boards) {
       for (const n of b.nodes) {
         if (!n.data.linkedBoardId) continue;
-        const targetB = project.boards.find((tb) => tb.id === n.data.linkedBoardId);
+        const targetB = boards.find((tb) => tb.id === n.data.linkedBoardId);
         if (!targetB) continue;
         const targetN = n.data.linkedNodeId
           ? targetB.nodes.find((tn) => tn.id === n.data.linkedNodeId)
@@ -53,12 +55,12 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div className="theme-surface flex max-h-[88vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Network className="h-5 w-5 text-violet-400" />
             <div>
-              <h2 className="text-base font-bold text-white">
+              <h2 className="text-base font-bold text-slate-50">
                 全体ルート・話数 構造マップ
               </h2>
               <p className="text-xs text-slate-400">
@@ -69,7 +71,7 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -107,7 +109,7 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
                     )}
                   </div>
 
-                  <div className="text-sm font-bold text-white mb-1">{b.name}</div>
+                  <div className="text-sm font-bold text-slate-50 mb-1">{b.name}</div>
                   {b.description && (
                     <p className="line-clamp-2 text-[11px] text-slate-400 mb-2">
                       {b.description}

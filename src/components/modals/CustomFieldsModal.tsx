@@ -25,10 +25,10 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div className="theme-surface flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div>
-            <h2 className="text-base font-bold text-white">
+            <h2 className="text-base font-bold text-slate-50">
               プロジェクト軸名称 ＆ カスタム項目の設定
             </h2>
             <p className="text-xs text-slate-400">
@@ -38,7 +38,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -59,7 +59,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
                   type="text"
                   value={project.name}
                   onChange={(e) => updateProjectMeta({ name: e.target.value })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-indigo-500"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-50 outline-none focus:border-indigo-500"
                 />
               </div>
               <div>
@@ -73,7 +73,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
                     updateProjectMeta({ locationAxisLabel: e.target.value })
                   }
                   placeholder="例: 場所 / エリア / 探索マップ"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-emerald-500"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-50 outline-none focus:border-emerald-500"
                 />
               </div>
               <div>
@@ -87,7 +87,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
                     updateProjectMeta({ timeAxisLabel: e.target.value })
                   }
                   placeholder="例: 時間 / ターン / 経過ラウンド"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-500"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-50 outline-none focus:border-amber-500"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -101,7 +101,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
                     updateProjectMeta({ phaseAxisLabel: e.target.value })
                   }
                   placeholder="例: 季節 / 話数 / シーン区分"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-500"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-50 outline-none focus:border-sky-500"
                 />
               </div>
             </div>
@@ -152,7 +152,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
                         onChange={(e) =>
                           updateCustomField(cf.id, { name: e.target.value })
                         }
-                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-white outline-none focus:border-indigo-500"
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-slate-50 outline-none focus:border-indigo-500"
                       />
                       <span className="rounded bg-slate-800 px-2 py-0.5 text-[10.5px] text-slate-400">
                         {cf.type === 'text'
@@ -168,8 +168,12 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
                     {cf.type === 'select' && (
                       <input
                         type="text"
-                        value={(cf.options ?? []).join(', ')}
-                        onChange={(e) =>
+                        key={cf.id}
+                        defaultValue={(cf.options ?? []).join(', ')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+                        }}
+                        onBlur={(e) =>
                           updateCustomField(cf.id, {
                             options: e.target.value
                               .split(/[、,]/)
@@ -253,7 +257,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
                 placeholder="項目名 (例: 好感度, SAN値, 伏線)"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-indigo-500"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-50 outline-none focus:border-indigo-500"
               />
               <select
                 value={newType}
@@ -283,7 +287,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
                 placeholder="選択肢をカンマ区切りで入力 (例: 未回収, 設置済, 回収完了)"
                 value={newOptions}
                 onChange={(e) => setNewOptions(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-indigo-500"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-50 outline-none focus:border-indigo-500"
               />
             )}
 
@@ -303,7 +307,7 @@ export const CustomFieldsModal: React.FC<CustomFieldsModalProps> = ({ onClose })
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-slate-800 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 transition"
+            className="rounded-lg bg-slate-800 px-4 py-1.5 text-xs font-semibold text-slate-50 hover:bg-slate-700 transition"
           >
             完了
           </button>

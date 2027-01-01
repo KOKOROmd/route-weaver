@@ -1,5 +1,10 @@
+import { applySpoilers, getHiddenNodeIds, spoilExceptStart } from '../../utils/spoiler';
 import React, { useMemo, useState } from 'react';
 import {
+  Save,
+  PanelLeft,
+  PanelRight,
+  Play,
   Clapperboard,
   GitBranch,
   ShieldCheck,
@@ -29,6 +34,8 @@ import type { AccentColor, FlowNodeKind, UiThemeMode } from '../../types/flowcha
 import { UI_THEMES } from '../../utils/colors';
 
 interface TopToolbarProps {
+  onToggleLeft: () => void;
+  onToggleRight: () => void;
   onOpenCustomFields: () => void;
   onOpenExport: () => void;
 }
@@ -40,6 +47,7 @@ const QUICK_NODE_BUTTONS: {
   accentDark: string;
   accentLight: string;
 }[] = [
+  { kind: 'start', label: '開始', icon: Play, accentDark: 'text-emerald-300', accentLight: 'text-emerald-600' },
   { kind: 'scene', label: 'シーン', icon: Clapperboard, accentDark: 'text-indigo-300', accentLight: 'text-indigo-600' },
   { kind: 'branch', label: '分岐', icon: GitBranch, accentDark: 'text-amber-300', accentLight: 'text-amber-600' },
   { kind: 'condition', label: '判定', icon: ShieldCheck, accentDark: 'text-teal-300', accentLight: 'text-teal-600' },
@@ -67,9 +75,13 @@ const THEME_OPTIONS: {
 ];
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
+  onToggleLeft,
+  onToggleRight,
   onOpenCustomFields,
   onOpenExport,
 }) => {
+  const saveFocus = useFlowStore(s => s.saveFocus);
+  const toggleSaveFocus = useFlowStore(s => s.toggleSaveFocus);
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const setUiTheme = useFlowStore((s) => s.setUiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
@@ -117,6 +129,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     () => board.nodes.filter((n) => n.data.kind !== 'lane'),
     [board.nodes]
   );
+  const setSpoiler = useFlowStore(s => s.setSpoiler);
+  const applySpoilerChange = useFlowStore(s => s.applySpoilerChange);
+  const hasStart = cardNodes.some(n => n.data.kind === 'start');
+  const hidden = useMemo(() => getHiddenNodeIds(board.nodes, board.edges), [board.nodes, board.edges]);
+  const maskedCount = cardNodes.filter(n => n.data.spoilerMasked).length;
+  const hasSpoilers = maskedCount > 0 || cardNodes.some(n => n.data.branchCollapsed);
   const allMinimized =
     cardNodes.length > 0 && cardNodes.every((n) => Boolean(n.data.minimized));
 
@@ -125,6 +143,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     const routes = new Set<string>();
     const locs = new Set<string>();
     for (const n of cardNodes) {
+      if (hidden.has(n.id) || n.data.spoilerMasked) continue;
       if (n.data.routeTag) routes.add(n.data.routeTag);
       if (n.data.location) locs.add(n.data.location);
     }
@@ -132,7 +151,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       routes: Array.from(routes),
       locations: Array.from(locs),
     };
-  }, [cardNodes]);
+  }, [cardNodes, hidden]);
 
   // 全ボード横断検索ヒット一覧
   const crossBoardHits = useMemo(() => {
@@ -148,8 +167,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     }[] = [];
 
     for (const b of project.boards) {
-      for (const n of b.nodes) {
-        if (n.data.kind === 'lane') continue;
+      for (const n of applySpoilers(b).nodes) {
+        if (n.data.kind === 'lane' || n.data.spoilerMasked) continue;
         const customStr = Object.values(n.data.customValues ?? {})
           .map(String)
           .join(' ');
@@ -158,6 +177,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           n.data.summary,
           n.data.location,
           n.data.timeLabel,
+          n.data.saveNumber,
+          n.data.saveTiming,
           n.data.seasonOrPhase,
           n.data.routeTag,
           customStr,
@@ -198,6 +219,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     >
       {/* 左側：戻るボタン＋ノード追加＋接続モード＋整列＆被り解消＋最小化 */}
       <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onToggleLeft}
+          title="左パネルを開閉"
+          className={`rounded-lg p-1.5 transition ${toolBtnClass}`}
+        >
+          <PanelLeft className="h-4 w-4" />
+        </button>
         {boardHistory.length > 0 && (
           <button
             type="button"
@@ -251,15 +280,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </button>
 
             {showLaneMenu && (
-              <div className="absolute left-0 top-full mt-2 w-80 rounded-xl border border-slate-700 bg-slate-900 p-3.5 text-slate-100 shadow-2xl z-50 space-y-3">
+              <div className="theme-surface absolute left-0 top-full mt-2 w-80 rounded-xl border border-slate-700 bg-slate-900 p-3.5 text-slate-100 shadow-2xl z-50 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">
+                  <span className="text-xs font-bold text-slate-50">
                     時間軸・ルート枠（レーン）を追加
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowLaneMenu(false)}
-                    className="text-slate-400 hover:text-white"
+                    className="text-slate-400 hover:text-slate-50"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -298,7 +327,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     value={laneText}
                     onChange={(e) => setLaneText(e.target.value)}
                     placeholder="カンマ区切り (例: Turn 1, Turn 2, Turn 3)"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-500"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-50 outline-none focus:border-sky-500"
                   />
 
                   <div className="flex items-center gap-2 text-xs">
@@ -521,7 +550,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </div>
 
           {showSearchDropdown && searchQuery.trim() !== '' && (
-            <div className="absolute right-0 top-full mt-1.5 w-80 rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-100 shadow-2xl z-50 max-h-72 overflow-y-auto">
+            <div className="theme-surface absolute right-0 top-full mt-1.5 w-80 rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-100 shadow-2xl z-50 max-h-72 overflow-y-auto">
               <div className="px-2 py-1 text-[10.5px] font-semibold text-slate-400">
                 全ルート検索結果 ({crossBoardHits.length}件)
               </div>
@@ -538,7 +567,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-800 transition"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-white">
+                      <span className="truncate text-xs font-semibold text-slate-50">
                         {hit.nodeTitle}
                       </span>
                       <span className="shrink-0 rounded bg-indigo-950 px-1.5 py-0.5 text-[10px] text-indigo-300">
@@ -558,7 +587,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         </div>
 
         {/* ルートタグ＆場所絞り込み */}
-        {boardFilters.routes.length > 1 && (
+        {(boardFilters.routes.length > 1 || filterRouteTag) && (
           <select
             value={filterRouteTag}
             onChange={(e) => setFilterRouteTag(e.target.value)}
@@ -569,6 +598,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           >
             <option value="">全タグ</option>
+            {filterRouteTag && !boardFilters.routes.includes(filterRouteTag) && (
+              <option value={filterRouteTag}>{hasSpoilers ? '???' : filterRouteTag}</option>
+            )}
             {boardFilters.routes.map((r) => (
               <option key={r} value={r}>
                 {r}
@@ -577,7 +609,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </select>
         )}
 
-        {boardFilters.locations.length > 1 && (
+        {(boardFilters.locations.length > 1 || filterLocation) && (
           <select
             value={filterLocation}
             onChange={(e) => setFilterLocation(e.target.value)}
@@ -588,6 +620,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           >
             <option value="">全場所</option>
+            {filterLocation && !boardFilters.locations.includes(filterLocation) && (
+              <option value={filterLocation}>{hasSpoilers ? '???' : filterLocation}</option>
+            )}
             {boardFilters.locations.map((loc) => (
               <option key={loc} value={loc}>
                 {loc}
@@ -595,6 +630,44 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             ))}
           </select>
         )}
+
+        {cardNodes.length > 0 && (
+          <div className="flex items-center gap-1 whitespace-nowrap text-xs">
+            開始以外：
+            {[
+              { label: '非表示', fold: true, mask: false, title: '開始より先を隠します（開始につながらないカードは伏せ字）' },
+              { label: '伏せ字', fold: false, mask: true },
+              { label: '両方', fold: true, mask: true },
+            ].map(({ label, fold, mask, title }) => (
+              <button key={label} type="button" disabled={fold && !hasStart}
+                title={fold && !hasStart ? '開始ノードがありません' : title}
+                onClick={() => applySpoilerChange((nodes, edges) => spoilExceptStart(nodes, edges, { fold, mask }))}
+                className={`rounded-lg border px-2 py-1 disabled:opacity-50 ${isLight ? 'border-indigo-300 text-indigo-800' : 'border-indigo-500 text-indigo-200'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {hasSpoilers && (
+          <button type="button"
+            onClick={() => setSpoiler(cardNodes.map(n => n.id), { branchCollapsed: false, spoilerMasked: false })}
+            className={`rounded-lg border px-2 py-1 text-xs ${isLight ? 'border-indigo-300 text-indigo-800' : 'border-indigo-500 text-indigo-200'}`}>
+            すべて解除（非表示 {hidden.size}件・伏せ字 {maskedCount}件）
+          </button>
+        )}
+        <button
+          type="button"
+          aria-pressed={saveFocus}
+          onClick={toggleSaveFocus}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            saveFocus ? 'border-rose-600 bg-rose-600 text-white' : isLight
+              ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+          }`}
+        >
+          <Save className="h-3.5 w-3.5" />
+          セーブ強調
+        </button>
 
         <button
           type="button"
@@ -616,6 +689,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <Download className="h-3.5 w-3.5" />
           書き出し
+        </button>
+        <button
+          type="button"
+          onClick={onToggleRight}
+          title="右パネルを開閉"
+          className={`rounded-lg p-1.5 transition ${toolBtnClass}`}
+        >
+          <PanelRight className="h-4 w-4" />
         </button>
       </div>
     </header>

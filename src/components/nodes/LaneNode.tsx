@@ -9,6 +9,7 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
   const theme = ACCENT_COLORS[data.color] ?? ACCENT_COLORS.sky;
+  const pushSnapshot = useFlowStore((s) => s.pushSnapshot);
   const updateLaneDimensions = useFlowStore((s) => s.updateLaneDimensions);
   const laneLinkTargetLaneId = useFlowStore((s) => s.laneLinkTargetLaneId);
   const startLaneLinkMode = useFlowStore((s) => s.startLaneLinkMode);
@@ -42,6 +43,7 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
         minHeight={160}
         lineClassName="!border-indigo-500"
         handleClassName="!h-3 !w-3 !rounded-sm !bg-indigo-500 !border-white"
+        onResizeStart={() => pushSnapshot()}
         onResizeEnd={(_event, params) => {
           updateLaneDimensions(id, Math.round(params.width), Math.round(params.height));
         }}

@@ -1,3 +1,5 @@
+import { applySpoilers, expandAll, expandOneStep, unmaskUpTo } from '../../utils/spoiler';
+import { BulkInspector } from './BulkInspector';
 import React, { useMemo, useState } from 'react';
 import {
   MapPin,
@@ -87,18 +89,20 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const fitLaneToLinkedNodes = useFlowStore((s) => s.fitLaneToLinkedNodes);
   const setLaneAutoFit = useFlowStore((s) => s.setLaneAutoFit);
 
-  const [quickConnectTargetId, setQuickConnectTargetId] = useState('');
+  const [chosenTargetId, setQuickConnectTargetId] = useState('');
   const [quickConnectLabel, setQuickConnectLabel] = useState('');
   const [quickLaneNodeId, setQuickLaneNodeId] = useState('');
 
-  const selectedNode = useMemo(
-    () => board.nodes.find((n) => n.id === selectedNodeId) ?? null,
-    [board.nodes, selectedNodeId]
-  );
+  const setSpoiler = useFlowStore(s => s.setSpoiler);
+  const applySpoilerChange = useFlowStore(s => s.applySpoilerChange);
+  const boards = useMemo(() => project.boards.map(applySpoilers), [project.boards]);
+  const visibleBoard = boards.find(b => b.id === board.id)!;
+  const selectedNodes = visibleBoard.nodes.filter(n => n.selected);
+  const selectedNode = selectedNodes[0] ?? visibleBoard.nodes.find(n => n.id === selectedNodeId);
 
   const selectedEdge = useMemo(
-    () => board.edges.find((e) => e.id === selectedEdgeId) ?? null,
-    [board.edges, selectedEdgeId]
+    () => visibleBoard.edges.find((e) => e.id === selectedEdgeId) ?? null,
+    [visibleBoard.edges, selectedEdgeId]
   );
 
   // プロジェクト全体で使われている「場所」「ルートタグ」「季節/話数」を自動サジェスト用に収集
@@ -107,9 +111,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const routes = new Set<string>();
     const phases = new Set<string>();
 
-    for (const b of project.boards) {
+    for (const b of boards) {
       if (b.defaultLocation) locations.add(b.defaultLocation);
       for (const n of b.nodes) {
+        if (n.data.spoilerMasked) continue;
         if (n.data.location) locations.add(n.data.location);
         if (n.data.routeTag) routes.add(n.data.routeTag);
         if (n.data.seasonOrPhase) phases.add(n.data.seasonOrPhase);
@@ -120,7 +125,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       routes: Array.from(routes),
       phases: Array.from(phases),
     };
-  }, [project.boards]);
+  }, [boards]);
 
   const panelClass = isLight
     ? 'border-slate-200 bg-white/95 text-slate-800'
@@ -138,15 +143,53 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   const labelTextClass = isLight ? 'text-slate-600' : 'text-slate-300';
 
+  if (selectedNodes.length >= 2) {
+    return <BulkInspector nodes={selectedNodes} project={project} panelClass={panelClass}
+      inputClass={inputClass} headerBorderClass={headerBorderClass} />;
+  }
+
   // 1) ノード選択時の編集パネル
   if (selectedNode) {
     const { data } = selectedNode;
     const isLane = data.kind === 'lane';
-    const targetLinkBoard = project.boards.find((b) => b.id === data.linkedBoardId);
+    const spoilerButtons = !isLane && (
+      <div className="flex flex-wrap gap-2 text-xs">
+        <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
+          onClick={() => setSpoiler([selectedNode.id], { spoilerMasked: !data.spoilerMasked })}>
+          {data.spoilerMasked ? '伏せ字を解除' : '伏せ字にする'}
+        </button>
+        {data.branchCollapsed ? (
+          <>
+            <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
+              onClick={() => applySpoilerChange((nodes, edges) => expandOneStep(nodes, edges, selectedNode.id))}>1段展開</button>
+            <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
+              onClick={() => applySpoilerChange((nodes, edges) => expandAll(nodes, edges, selectedNode.id))}>全展開</button>
+          </>
+        ) : (
+          <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
+            onClick={() => setSpoiler([selectedNode.id], { branchCollapsed: true })}>以降を非表示</button>
+        )}
+        <button className={`w-full rounded-lg border py-1.5 disabled:opacity-50 ${subBoxClass}`}
+          disabled={unmaskUpTo(board.nodes, board.edges, selectedNode.id).every((n, i) => n === board.nodes[i])}
+          onClick={() => applySpoilerChange((nodes, edges) => unmaskUpTo(nodes, edges, selectedNode.id))}>
+          ここまでの伏せ字を解除
+        </button>
+      </div>
+    );
+    if (!isLane && data.spoilerMasked) {
+      return (
+        <aside className={`h-full w-80 shrink-0 space-y-4 border-l p-3.5 text-xs ${panelClass}`}>
+          {spoilerButtons}
+          <p>伏せ字を解除すると編集できます。</p>
+        </aside>
+      );
+    }
+    const targetLinkBoard = boards.find((b) => b.id === data.linkedBoardId);
 
-    const otherCardNodes = board.nodes.filter(
+    const otherCardNodes = visibleBoard.nodes.filter(
       (n) => n.id !== selectedNode.id && n.data.kind !== 'lane'
     );
+    const quickConnectTargetId = otherCardNodes.find(n => n.id === chosenTargetId)?.id ?? '';
     const laneNodes = board.nodes.filter((n) => n.data.kind === 'lane');
     const linkedNodeIds = isLane ? data.laneLinkedNodeIds ?? [] : [];
     const unlinkedCardNodes = isLane
@@ -155,7 +198,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const isLaneAutoFit = data.laneAutoFit !== false;
     const isPickingForThisLane = isLane && laneLinkTargetLaneId === selectedNode.id;
     const nodeTitleById = new Map(
-      board.nodes.map((n) => [n.id, n.data.title || '（無題）'])
+      visibleBoard.nodes.map((n) => [n.id, n.data.title || '（無題）'])
     );
     const incomingEdges = board.edges.filter((e) => e.target === selectedNode.id);
     const outgoingEdges = board.edges.filter((e) => e.source === selectedNode.id);
@@ -216,14 +259,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+          {spoilerButtons}
           {/* 基本タイトル・種別・色 */}
           <div className="space-y-2.5">
             <div>
               <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
                 タイトル
               </label>
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 value={data.title}
                 onChange={(e) =>
                   updateNodeData(selectedNode.id, { title: e.target.value })
@@ -623,8 +667,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     </button>
                   </div>
                   {quickConnectTargetId && (
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       value={quickConnectLabel}
                       onChange={(e) => setQuickConnectLabel(e.target.value)}
                       placeholder="分岐ラベル（省略可: 選択肢A など）"
@@ -658,8 +702,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       >
                         <span className="text-slate-400 mr-1">← 元:</span>
                         <span className="font-medium">
-                          {nodeTitleById.get(e.source)}
+                          {nodeTitleById.get(e.source) ?? '???'}
                         </span>
+                        {e.label && (
+                          <span className="ml-1 text-[10px] text-slate-400">
+                            [{String(e.label)}]
+                          </span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -690,7 +739,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       >
                         <span className="text-indigo-400 mr-1">→ 先:</span>
                         <span className="font-medium">
-                          {nodeTitleById.get(e.target)}
+                          {nodeTitleById.get(e.target) ?? '???'}
                         </span>
                         {e.label && (
                           <span className="ml-1 text-[10px] text-slate-400">
@@ -854,6 +903,52 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
           </div>
 
+          {!isLane && (
+            <div className={`rounded-xl border p-3 space-y-2.5 ${subBoxClass}`}>
+              <div className={`text-[11px] font-bold ${isLight ? 'text-rose-900' : 'text-rose-300'}`}>
+                セーブ
+              </div>
+              <label className={`block text-[11px] font-medium ${labelTextClass}`}>
+                セーブ番号 / スロット
+                <input
+                  type="text"
+                  value={data.saveNumber ?? ''}
+                  onChange={(e) => updateNodeData(selectedNode.id, { saveNumber: e.target.value })}
+                  placeholder="例: Save 1 / No.02"
+                  className={`mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                />
+              </label>
+              <div>
+                <label className={`block text-[11px] font-medium ${labelTextClass}`}>
+                  セーブのタイミング
+                  <input
+                    type="text"
+                    value={data.saveTiming ?? ''}
+                    onChange={(e) => updateNodeData(selectedNode.id, { saveTiming: e.target.value })}
+                    placeholder="例: 分岐直前 / ボス戦前"
+                    className={`mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                  />
+                </label>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {['分岐直前', '選択肢前', 'ボス戦前', '章の開始時'].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => updateNodeData(selectedNode.id, { saveTiming: chip })}
+                      className={`rounded px-1.5 py-0.5 text-[10px] transition ${
+                        isLight
+                          ? 'bg-white border border-slate-200 text-slate-700 hover:bg-rose-100'
+                          : 'bg-slate-800/90 text-slate-300 hover:bg-rose-600/40 hover:text-rose-100'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 概要・メモ */}
           {!isLane && (
             <div>
@@ -921,6 +1016,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
                   >
                     <option value="">（ボード全体へ遷移）</option>
+                    {data.linkedNodeId && !targetLinkBoard.nodes.some(n => n.id === data.linkedNodeId) && (
+                      <option disabled value={data.linkedNodeId}>???</option>
+                    )}
                     {targetLinkBoard.nodes
                       .filter((n) => n.data.kind !== 'lane')
                       .map((n) => (
@@ -974,10 +1072,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     const val = data.customValues?.[cf.id];
                     const setVal = (v: string | number | boolean) => {
                       updateNodeData(selectedNode.id, {
-                        customValues: {
-                          ...(data.customValues ?? {}),
-                          [cf.id]: v,
-                        },
+                        customValues: { [cf.id]: v },
                       });
                     };
 
@@ -1070,8 +1165,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
               ラベル（選択肢テキスト・分岐条件）
             </label>
-            <input
-              type="text"
+            <textarea
+              rows={2}
               value={String(selectedEdge.label ?? '')}
               onChange={(e) =>
                 updateEdgeProps(selectedEdge.id, { label: e.target.value })

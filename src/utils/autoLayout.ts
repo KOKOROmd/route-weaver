@@ -1,4 +1,6 @@
 import type { AppFlowEdge, AppFlowNode } from '../types/flowchart';
+import { hasLabel, labelAnchor, labelBlock, labelSize, placeLabel } from './edgeLabel';
+import { formatSaveInfo } from './saveInfo';
 
 /**
  * ノードの実際の描画サイズ（または内容からの安全な推定サイズ）を取得する。
@@ -13,17 +15,20 @@ export function getNodeDimensions(node: AppFlowNode): { width: number; height: n
     };
   }
 
+  const hasSave = formatSaveInfo(data) !== '';
   if (data.minimized) {
     const mw = node.measured?.width;
     const mh = node.measured?.height;
     return {
       width: mw && mw <= 260 ? mw : 240,
-      height: mh && mh <= 110 ? mh : 68,
+      height: mh && mh <= (hasSave ? 130 : 110) ? mh : (hasSave ? 88 : 68),
     };
   }
 
   // 通常表示の高さ推定（テキスト量・場所/時間バー・カスタム項目・リンクボタンを考慮）
   let estHeight = 112; // ヘッダー + タイトル + 下部クイックバー
+  estHeight += (data.title.split(/\r\n?|\n/).length - 1) * 19;
+  if (hasSave) estHeight += 30;
   if (data.location || data.timeLabel || data.seasonOrPhase) {
     estHeight += 34;
   }
@@ -55,8 +60,8 @@ export function extractTimeAxisKey(
   node: AppFlowNode,
   hasMultiplePhasesPerTime: boolean
 ): string | null {
-  const t = (node.data.timeLabel ?? '').trim().replace(/\s+/g, ' ');
-  const p = (node.data.seasonOrPhase ?? '').trim().replace(/\s+/g, ' ');
+  const t = (node.data.timeLabel ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+  const p = (node.data.seasonOrPhase ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
 
   if (t && p && hasMultiplePhasesPerTime) {
     return `tp:${p}__${t}`;
@@ -75,7 +80,7 @@ export function extractTimeAxisKey(
  * 自然な時系列順に並べるためのヒューリスティックスコアを算出する。
  */
 function parseChronoScore(timeLabel: string, seasonOrPhase: string): number {
-  const combined = `${seasonOrPhase} ${timeLabel}`.trim();
+  const combined = `${seasonOrPhase} ${timeLabel}`.normalize('NFKC').trim();
   if (!combined) return Number.POSITIVE_INFINITY;
 
   let score = 0;
@@ -125,8 +130,8 @@ function parseChronoScore(timeLabel: string, seasonOrPhase: string): number {
   else if (combined.includes('昼') || combined.includes('正午')) score += 3;
   else if (combined.includes('午後')) score += 4;
   else if (combined.includes('夕')) score += 5;
-  else if (combined.includes('夜') && !combined.includes('夜明け')) score += 6;
   else if (combined.includes('深夜')) score += 7;
+  else if (combined.includes('夜') && !combined.includes('夜明け')) score += 6;
 
   return score;
 }
@@ -171,8 +176,8 @@ export function computeAutoLayout(
   // 同じ timeLabel が複数の異なる seasonOrPhase で使われているか確認（例: 春の1日目 と 夏の1日目）
   const phasesByTime = new Map<string, Set<string>>();
   for (const n of cardNodes) {
-    const t = (n.data.timeLabel ?? '').trim().replace(/\s+/g, ' ');
-    const p = (n.data.seasonOrPhase ?? '').trim().replace(/\s+/g, ' ');
+    const t = (n.data.timeLabel ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const p = (n.data.seasonOrPhase ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     if (t && p) {
       if (!phasesByTime.has(t)) phasesByTime.set(t, new Set());
       phasesByTime.get(t)!.add(p);
@@ -317,7 +322,16 @@ export function computeAutoLayout(
 
   const START_X = 80;
   const START_Y = 80;
-  const MAIN_AXIS_GAP = 84; // 行間(TB) または 列間(LR) の十分な余白
+  let sourceSpan = 0;
+  let targetSpan = 0;
+  for (const edge of validEdges) {
+    if (!hasLabel(edge.label)) continue;
+    const size = labelBlock(edge, edges);
+    const span = direction === 'TB' ? size.h : size.w;
+    if (labelAnchor(edge, edges) === 'source') sourceSpan = Math.max(sourceSpan, 20 + span);
+    else targetSpan = Math.max(targetSpan, 26 + span);
+  }
+  const MAIN_AXIS_GAP = Math.max(84, sourceSpan + targetSpan + 36);
   const CROSS_AXIS_GAP = 48; // 同一行・同一列内の隣り合うカード間の余白
 
   // まず各レイヤーのノード順序とレイヤー総幅（または総高さ）を計算
@@ -450,7 +464,7 @@ export function computeAutoLayout(
     mainCursor += maxMainThickness + MAIN_AXIS_GAP;
   }
 
-  return nodes.map((n) => {
+  const result = nodes.map((n) => {
     const pos = newPositions.get(n.id);
     if (!pos) return n;
     return {
@@ -458,6 +472,60 @@ export function computeAutoLayout(
       position: pos,
     };
   });
+  return resolveNodeOverlaps(result, edges);
+}
+
+type NodeMap = Map<string, AppFlowNode>;
+
+export function resolveEdgeHandles(edge: AppFlowEdge, nodeMap: NodeMap, edges: AppFlowEdge[]) {
+  const { sourceHandle, targetHandle } = edge;
+  const src = nodeMap.get(edge.source);
+  const tgt = nodeMap.get(edge.target);
+  if (sourceHandle || targetHandle || !src || !tgt) return { sourceHandle, targetHandle };
+
+  const dx = tgt.position.x - src.position.x;
+  const dy = tgt.position.y - src.position.y;
+  const horizontal = Math.abs(dx) > 90 && Math.abs(dx) > Math.abs(dy) * 1.15;
+  if (edges.some(e => e.source === edge.target && e.target === edge.source)) {
+    if (horizontal && dx < 0) return { sourceHandle: 'bottom', targetHandle: 'bottom' };
+    if (!horizontal && dy < 0) return { sourceHandle: 'right', targetHandle: 'right' };
+  }
+  if (horizontal && dx > 0) {
+    const outgoing = edges.filter(e => e.source === src.id);
+    const bottom = src.position.y + getNodeDimensions(src).height;
+    if (new Set(outgoing.map(e => e.target)).size < 2 || !outgoing.every(e => (nodeMap.get(e.target)?.position.y ?? -Infinity) > bottom)) {
+      return { sourceHandle: 'right', targetHandle: 'left' };
+    }
+  }
+  return { sourceHandle: 'bottom', targetHandle: 'top' };
+}
+
+export function getEdgeLabelRect(edge: AppFlowEdge, nodeMap: NodeMap, edges: AppFlowEdge[]) {
+  const src = nodeMap.get(edge.source);
+  const tgt = nodeMap.get(edge.target);
+  if (!src || !tgt || !hasLabel(edge.label)) return null;
+  const handles = resolveEdgeHandles(edge, nodeMap, edges);
+  const sourceSide = handles.sourceHandle || 'bottom';
+  const targetSide = handles.targetHandle || 'top';
+  const a = getNodeDimensions(src);
+  const b = getNodeDimensions(tgt);
+  const anchor = labelAnchor(edge, edges);
+  if (!anchor) return null;
+  const size = labelSize(String(edge.label));
+  const block = labelBlock(edge, edges);
+  const point = placeLabel({
+    sx: src.position.x + (sourceSide === 'right' ? a.width + 7 : a.width / 2),
+    sy: src.position.y + (sourceSide === 'bottom' ? a.height + 7 : a.height / 2),
+    tx: tgt.position.x + (targetSide === 'left' ? -7 : b.width / 2),
+    ty: tgt.position.y + (targetSide === 'top' ? -7 : b.height / 2),
+    sourceSide, targetSide, anchor, size: block,
+    sourceSize: a,
+  });
+  if (!point) return null;
+  return {
+    x: point.labelX - size.w / 2, y: point.labelY + block.dy - size.h / 2,
+    ...size, ownerId: edge[anchor],
+  };
 }
 
 /**
@@ -465,25 +533,31 @@ export function computeAutoLayout(
  */
 export function resolveNodeOverlaps(
   nodes: AppFlowNode[],
+  edges: AppFlowEdge[] = [],
   padding = 36
 ): AppFlowNode[] {
   const cardNodes = nodes.filter((n) => n.data.kind !== 'lane');
   if (cardNodes.length <= 1) return nodes;
 
-  const boxes = cardNodes.map((n, index) => {
-    const dim = getNodeDimensions(n);
-    return {
-      id: n.id,
-      index,
-      x: n.position.x,
-      y: n.position.y,
-      w: dim.width,
-      h: dim.height,
-    };
-  });
-
-  const MAX_ITER = 80;
-  for (let iter = 0; iter < MAX_ITER; iter++) {
+  const bodies = cardNodes.map(n => ({ ...n, position: { ...n.position } }));
+  const nodeMap = new Map(bodies.map(n => [n.id, n]));
+  const sizes = bodies.map(getNodeDimensions);
+  for (let iter = 0; iter < 300; iter++) {
+    const boxes = bodies.map(({ id, position }, i) => ({
+      id, position, ...position, w: sizes[i].width, h: sizes[i].height,
+    }));
+    const byId = new Map(boxes.map(box => [box.id, box]));
+    for (const edge of edges) {
+      const rect = getEdgeLabelRect(edge, nodeMap, edges);
+      if (!rect) continue;
+      const box = byId.get(rect.ownerId)!;
+      const right = Math.max(box.x + box.w, rect.x + rect.w);
+      const bottom = Math.max(box.y + box.h, rect.y + rect.h);
+      box.x = Math.min(box.x, rect.x);
+      box.y = Math.min(box.y, rect.y);
+      box.w = right - box.x;
+      box.h = bottom - box.y;
+    }
     let moved = false;
 
     for (let i = 0; i < boxes.length; i++) {
@@ -514,34 +588,41 @@ export function resolveNodeOverlaps(
         if (overlapX > 0 && overlapY > 0) {
           moved = true;
           // ほぼ同じ行（Y差が小さい）なら横方向に押し広げ、同じ列（X差が小さい）なら縦方向に押し広げて整列感を維持
-          if (overlapX <= overlapY || Math.abs(a.y - b.y) < 24) {
+          if (overlapX <= overlapY || Math.abs(a.position.y - b.position.y) < 24) {
             const push = overlapX / 2 + 0.5;
             const sign = dx >= 0 ? 1 : -1;
             a.x -= sign * push;
             b.x += sign * push;
+            a.position.x -= sign * push;
+            b.position.x += sign * push;
           } else {
             const push = overlapY / 2 + 0.5;
             const sign = dy >= 0 ? 1 : -1;
             a.y -= sign * push;
             b.y += sign * push;
+            a.position.y -= sign * push;
+            b.position.y += sign * push;
           }
         }
       }
     }
 
-    if (!moved) break;
+    if (!moved) {
+      if (iter === 0) return nodes;
+      break;
+    }
   }
 
   // 左上座標が極端なマイナスに行かないようシフト補正
-  const minX = Math.min(...boxes.map((b) => b.x));
-  const minY = Math.min(...boxes.map((b) => b.y));
+  const minX = Math.min(...bodies.map((b) => b.position.x));
+  const minY = Math.min(...bodies.map((b) => b.position.y));
   const shiftX = minX < 40 ? 40 - minX : 0;
   const shiftY = minY < 40 ? 40 - minY : 0;
 
   const posMap = new Map(
-    boxes.map((b) => [
+    bodies.map((b) => [
       b.id,
-      { x: Math.round(b.x + shiftX), y: Math.round(b.y + shiftY) },
+      { x: Math.round(b.position.x + shiftX), y: Math.round(b.position.y + shiftY) },
     ])
   );
 

@@ -1,3 +1,4 @@
+import { applySpoilers } from './spoiler';
 import { toPng, toSvg } from 'html-to-image';
 import { getNodesBounds, getViewportForBounds } from '@xyflow/react';
 import type {
@@ -6,21 +7,31 @@ import type {
   FlowProject,
 } from '../types/flowchart';
 import { NODE_KIND_META } from './colors';
+import { formatSaveInfo } from './saveInfo';
+
+function singleLine(text: string): string {
+  return text.replace(/\r\n?|\n/g, ' ');
+}
 
 function sanitizeMermaidLabel(text: string): string {
   return text
     .replace(/"/g, '”')
-    .replace(/\r?\n/g, ' ')
+    .replace(/\r\n?|\n/g, '<br/>')
     .trim();
 }
 
 export function generateBoardMarkdown(
   project: FlowProject,
   board: FlowBoard,
-  includeMermaid = true
+  includeMermaid = true,
+  spoilerSafe = false
 ): string {
   const lines: string[] = [];
-  lines.push(`## ${board.name}`);
+  if (spoilerSafe) {
+    board = applySpoilers(board);
+    project = { ...project, boards: project.boards.map(applySpoilers) };
+  }
+  lines.push(`## ${singleLine(board.name)}`);
   lines.push('');
 
   const metaItems: string[] = [];
@@ -57,7 +68,8 @@ export function generateBoardMarkdown(
       const safeId = `N${idx + 1}`;
       safeIdMap.set(n.id, safeId);
 
-      const subInfo = [n.data.location, n.data.timeLabel]
+      const info = formatSaveInfo(n.data);
+      const subInfo = [n.data.location, n.data.timeLabel, info ? `セーブ: ${info}` : '']
         .filter(Boolean)
         .join(' / ');
       const fullLabel = subInfo
@@ -66,7 +78,7 @@ export function generateBoardMarkdown(
 
       if (n.data.kind === 'branch' || n.data.kind === 'condition') {
         lines.push(`  ${safeId}{"${fullLabel}"}`);
-      } else if (n.data.kind === 'ending' || n.data.kind === 'portal') {
+      } else if (n.data.kind === 'start' || n.data.kind === 'ending' || n.data.kind === 'portal') {
         lines.push(`  ${safeId}(["${fullLabel}"])`);
       } else {
         lines.push(`  ${safeId}["${fullLabel}"]`);
@@ -98,7 +110,7 @@ export function generateBoardMarkdown(
   cardNodes.forEach((n, idx) => {
     const kindLabel = NODE_KIND_META[n.data.kind]?.label ?? n.data.kind;
     const tagPart = n.data.routeTag ? ` [${n.data.routeTag}]` : '';
-    lines.push(`#### ${idx + 1}. ${n.data.title}${tagPart}（${kindLabel}）`);
+    lines.push(`#### ${idx + 1}. ${singleLine(n.data.title)}${tagPart}（${kindLabel}）`);
 
     const attrs: string[] = [];
     if (n.data.location)
@@ -111,6 +123,11 @@ export function generateBoardMarkdown(
     if (attrs.length > 0) {
       lines.push(`- ${attrs.join(' ｜ ')}`);
     }
+
+    const saveNumber = n.data.saveNumber?.trim();
+    const saveTiming = n.data.saveTiming?.trim();
+    if (saveNumber) lines.push(`- **セーブ番号**: ${saveNumber.replace(/\r\n?|\n/g, ' ')}`);
+    if (saveTiming) lines.push(`- **セーブタイミング**: ${saveTiming.replace(/\r\n?|\n/g, ' ')}`);
 
     // カスタム項目
     for (const cf of project.customFields) {
@@ -129,8 +146,8 @@ export function generateBoardMarkdown(
     const outEdges = board.edges.filter((e) => e.source === n.id);
     for (const oe of outEdges) {
       const targetTitle = nodeTitleMap.get(oe.target) ?? oe.target;
-      const cond = oe.label ? `[${oe.label}] ` : '';
-      lines.push(`- → 遷移: ${cond}**${targetTitle}**`);
+      const cond = oe.label ? `[${singleLine(String(oe.label))}] ` : '';
+      lines.push(`- → 遷移: ${cond}**${singleLine(targetTitle)}**`);
     }
 
     // 別ボードへのジャンプ接続
@@ -141,8 +158,8 @@ export function generateBoardMarkdown(
           ? linkedB.nodes.find((tn) => tn.id === n.data.linkedNodeId)
           : undefined;
         lines.push(
-          `- ↪ **別ルート接続**: ${linkedB.name}${
-            linkedN ? ` / ${linkedN.data.title}` : ''
+          `- ↪ **別ルート接続**: ${singleLine(linkedB.name)}${
+            linkedN ? ` / ${singleLine(linkedN.data.title)}` : ''
           }`
         );
       }
@@ -157,7 +174,8 @@ export function generateBoardMarkdown(
 export function generateProjectMarkdown(
   project: FlowProject,
   scope: 'active' | 'all',
-  includeMermaid = true
+  includeMermaid = true,
+  spoilerSafe = false
 ): string {
   const header: string[] = [
     `# ${project.name}`,
@@ -173,7 +191,7 @@ export function generateProjectMarkdown(
       : project.boards;
 
   const sections = targetBoards.map((b) =>
-    generateBoardMarkdown(project, b, includeMermaid)
+    generateBoardMarkdown(project, b, includeMermaid, spoilerSafe)
   );
 
   return [...header, ...sections.join('\n---\n\n').split('\n')].join('\n');

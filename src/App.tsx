@@ -14,6 +14,8 @@ export const App: React.FC = () => {
   const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
   const [showCustomFields, setShowCustomFields] = useState(false);
   const [showOverview, setShowOverview] = useState(false);
+  const [showLeft, setShowLeft] = useState(true);
+  const [showRight, setShowRight] = useState(true);
   const [showExport, setShowExport] = useState(false);
 
   const uiTheme = useFlowStore((s) => s.uiTheme);
@@ -29,11 +31,13 @@ export const App: React.FC = () => {
         }`}
       >
         {/* 左：プロジェクト切替・複数ルート＆話数ツリー・逆引き流入リンク */}
-        <LeftSidebar onOpenOverview={() => setShowOverview(true)} />
+        {showLeft && <LeftSidebar onOpenOverview={() => setShowOverview(true)} />}
 
         {/* 中央：ツールバー＋フローチャートキャンバス */}
         <div className="flex min-w-0 flex-1 flex-col h-full">
           <TopToolbar
+            onToggleLeft={() => setShowLeft((visible) => !visible)}
+            onToggleRight={() => setShowRight((visible) => !visible)}
             onOpenCustomFields={() => setShowCustomFields(true)}
             onOpenExport={() => setShowExport(true)}
           />
@@ -41,7 +45,7 @@ export const App: React.FC = () => {
         </div>
 
         {/* 右：選択ノードの場所・時間・接続管理・カスタム項目インスペクタ */}
-        <RightInspector onOpenCustomFields={() => setShowCustomFields(true)} />
+        {showRight && <RightInspector onOpenCustomFields={() => setShowCustomFields(true)} />}
 
         {/* モーダル群 */}
         {showCustomFields && (
