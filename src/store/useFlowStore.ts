@@ -36,6 +36,7 @@ import {
 } from '../data/presets';
 import { NODE_KIND_META } from '../utils/colors';
 import { computeAutoLayout, resolveNodeOverlaps } from '../utils/autoLayout';
+import { computeElkLayout } from '../utils/elkLayout';
 import { findNodeIdsInsideLane, syncLinkedLanes } from '../utils/laneSync';
 
 const STORAGE_KEY = 'routeweaver_projects_v1';
@@ -334,6 +335,7 @@ export interface FlowStoreState {
     kind?: FlowNodeKind,
     edgeLabel?: string
   ) => void;
+  addSiblingNode: (nodeId: string) => void;
   addBranchPair: (parentNodeId: string, direction: 'down' | 'right') => void;
   addBranches: (parentNodeId: string, direction: 'down' | 'right', count: number) => void;
   addSwimlaneBatch: (params: {
@@ -368,12 +370,18 @@ export interface FlowStoreState {
   ) => void;
   deleteEdge: (edgeId: string) => void;
   autoLayoutActiveBoard: (direction: 'TB' | 'LR') => void;
+  elkLayoutActiveBoard: (direction: 'TB' | 'LR') => Promise<void>;
   resolveOverlapsActiveBoard: () => void;
   importMermaidToActiveBoard: (params: {
     nodes: AppFlowNode[];
     edges: AppFlowEdge[];
     mode: 'append' | 'replace';
     direction: 'TB' | 'LR';
+  }) => void;
+  importJsonCanvasToActiveBoard: (params: {
+    nodes: AppFlowNode[];
+    edges: AppFlowEdge[];
+    mode: 'append' | 'replace';
   }) => void;
 }
 
@@ -1494,6 +1502,55 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       }));
     },
 
+    addSiblingNode: (nodeId) => {
+      const board = get().getActiveBoard();
+      const target = board.nodes.find((n) => n.id === nodeId);
+      if (!target || target.data.kind === 'lane') return;
+
+      const incoming = board.edges.find((e) => e.target === nodeId);
+      const parent = incoming
+        ? board.nodes.find((n) => n.id === incoming.source && n.data.kind !== 'lane')
+        : undefined;
+
+      // 兄弟ノードの配置位置を決定（右隣に並べ、既存ノードと被らないようずらす）
+      let x = target.position.x + 340;
+      const y = target.position.y;
+      const occupied = (cx: number, cy: number) =>
+        board.nodes.some(
+          (n) =>
+            n.data.kind !== 'lane' &&
+            Math.abs(n.position.x - cx) < 240 &&
+            Math.abs(n.position.y - cy) < 120
+        );
+      while (occupied(x, y)) {
+        x += 340;
+      }
+
+      const siblingId = get().addNode('scene', { x, y }, {
+        location: target.data.location,
+        timeLabel: target.data.timeLabel,
+        seasonOrPhase: target.data.seasonOrPhase,
+        routeTag: target.data.routeTag,
+        minimized: target.data.minimized,
+        color: target.data.color,
+      });
+
+      if (parent) {
+        const newEdge: AppFlowEdge = {
+          id: `e_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          source: parent.id,
+          target: siblingId,
+          type: 'interactive',
+          label: '',
+          ...(get().defaults.edgeAnimated ? { animated: true } : {}),
+        };
+        updateActiveBoard((b) => ({
+          ...b,
+          edges: [...b.edges, newEdge],
+        }));
+      }
+    },
+
     addBranchPair: (parentNodeId, direction) => get().addBranches(parentNodeId, direction, 2),
 
     addBranches: (parentNodeId, direction, count) => {
@@ -1816,6 +1873,24 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       get().notify('自動整列しました');
     },
 
+    elkLayoutActiveBoard: async (direction) => {
+      const b = get().getActiveBoard();
+      const boardId = b.id;
+      const edges = b.edges.map(({ sourceHandle, targetHandle, ...edge }) => edge);
+      try {
+        const laidOut = await computeElkLayout(b.nodes, edges, direction);
+        const nodes = syncLinkedLanes(laidOut);
+        if (get().getActiveBoard().id !== boardId) return;
+        if (JSON.stringify([nodes, edges]) === JSON.stringify([b.nodes, b.edges])) return;
+        get().pushSnapshot();
+        updateActiveBoard((board) => ({ ...board, nodes, edges }));
+        get().notify('ELK（交差最小）で自動整列しました');
+      } catch (err) {
+        console.error('ELK layout failed:', err);
+        get().notify('ELK整列に失敗しました');
+      }
+    },
+
     resolveOverlapsActiveBoard: () => {
       const b = get().getActiveBoard();
       const nodes = syncLinkedLanes(resolveNodeOverlaps(b.nodes, b.edges));
@@ -1851,6 +1926,35 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         };
       });
       get().notify('Mermaidを読み込みました');
+      set({ selectedNodeId: null, selectedEdgeId: null });
+    },
+
+    importJsonCanvasToActiveBoard: ({ nodes, edges, mode }) => {
+      if (nodes.length === 0) return;
+      get().pushSnapshot();
+      updateActiveBoard((b) => {
+        const synced = syncLinkedLanes(nodes);
+        if (mode === 'replace') {
+          return { ...b, nodes: synced, edges };
+        }
+        const minNewX = Math.min(...synced.map((n) => n.position.x));
+        const maxX = b.nodes.reduce((acc, n) => Math.max(acc, n.position.x + 340), 0);
+        const offsetX = b.nodes.length > 0 ? maxX + 80 - minNewX : 0;
+        const shifted = synced.map((n) => ({
+          ...n,
+          position: { x: n.position.x + offsetX, y: n.position.y },
+        }));
+        return {
+          ...b,
+          nodes: [
+            ...shifted.filter((n) => n.data.kind === 'lane'),
+            ...b.nodes,
+            ...shifted.filter((n) => n.data.kind !== 'lane'),
+          ],
+          edges: [...b.edges, ...edges],
+        };
+      });
+      get().notify('JSON Canvasを読み込みました');
       set({ selectedNodeId: null, selectedEdgeId: null });
     },
   };

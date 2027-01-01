@@ -8,6 +8,7 @@ import {
   PanelLeft,
   PanelRight,
   Play,
+  PlayCircle,
   Clapperboard,
   GitBranch,
   ShieldCheck,
@@ -44,6 +45,7 @@ interface TopToolbarProps {
   onOpenCustomFields: () => void;
   onOpenDefaultsSettings: () => void;
   onOpenExport: () => void;
+  onOpenPlaytest: () => void;
 }
 
 const QUICK_NODE_BUTTONS: {
@@ -102,6 +104,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onOpenCustomFields,
   onOpenDefaultsSettings,
   onOpenExport,
+  onOpenPlaytest,
 }) => {
   const lod = useFlowStore(s => s.ui.lod);
   const setUi = useFlowStore(s => s.setUi);
@@ -145,6 +148,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const canUndo = useFlowStore(s => s.past.some(e => 'deleted' in e || e.boardId === board.id));
   const canRedo = useFlowStore(s => s.future.some(e => 'deleted' in e || e.boardId === board.id));
   const autoLayoutActiveBoard = useFlowStore((s) => s.autoLayoutActiveBoard);
+  const elkLayoutActiveBoard = useFlowStore((s) => s.elkLayoutActiveBoard);
   const resolveOverlapsActiveBoard = useFlowStore((s) => s.resolveOverlapsActiveBoard);
   const setAllNodesMinimized = useFlowStore((s) => s.setAllNodesMinimized);
 
@@ -497,6 +501,26 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
           <button
             type="button"
+            onClick={() => void elkLayoutActiveBoard('TB')}
+            title="ELKアルゴリズムでレーン階層を維持したままエッジ交差を最小化して縦整列します"
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition text-sky-200 hover:bg-slate-800`}
+          >
+            <ArrowDownWideNarrow className="h-3.5 w-3.5 text-sky-400" />
+            <span>縦整列(ELK・交差最小)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void elkLayoutActiveBoard('LR')}
+            title="ELKアルゴリズムでレーン階層を維持したままエッジ交差を最小化して横整列します"
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition text-sky-200 hover:bg-slate-800`}
+          >
+            <ArrowRightFromLine className="h-3.5 w-3.5 text-sky-400" />
+            <span>横整列(ELK・交差最小)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={resolveOverlapsActiveBoard}
             title="現在の自由配置を維持したまま、重なっているノードだけをすべて離します"
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition text-amber-300 hover:bg-slate-800`}
@@ -781,6 +805,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
         <button
           type="button"
+          onClick={onOpenPlaytest}
+          title="選択肢をクリックして分岐・別ルート遷移・フラグ回収を簡易テストプレイします"
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+            isLight
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+              : 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50'
+          }`}
+        >
+          <PlayCircle className="h-3.5 w-3.5" />
+          テストプレイ
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenDefaultsSettings}
           title="矢印ラベル・カードなどのデフォルト設定を変更"
           className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
@@ -798,7 +836,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-500 transition"
         >
           <Download className="h-3.5 w-3.5" />
-          書き出し / Mermaid
+          書き出し / 取込
         </button>
         <button
           type="button"

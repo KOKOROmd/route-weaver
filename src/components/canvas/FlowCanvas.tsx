@@ -216,8 +216,16 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
       }
       if (!e.repeat && plain && card && !card.data.spoilerMasked) {
         if (key === 'f2') useFlowStore.setState({ titleEditNodeId: card.id });
+        if (key === 'tab') {
+          e.preventDefault();
+          useFlowStore.getState().addConnectedChild(card.id, e.shiftKey ? 'right' : 'down');
+        }
+        if (key === 'enter' && !e.shiftKey) {
+          e.preventDefault();
+          useFlowStore.getState().addSiblingNode(card.id);
+        }
         if (key === 'n') useFlowStore.getState().addConnectedChild(card.id, e.shiftKey ? 'right' : 'down');
-        if (key === 'b' && !e.shiftKey) useFlowStore.getState().addBranchPair(card.id, 'down');
+        if (key === 'b') useFlowStore.getState().addBranchPair(card.id, e.shiftKey ? 'right' : 'down');
       }
       if (e.key === 'Escape') {
         if (laneLinkTargetLaneId) {

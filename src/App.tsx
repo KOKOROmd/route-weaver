@@ -10,6 +10,7 @@ import { CustomFieldsModal } from './components/modals/CustomFieldsModal';
 import { DefaultsSettingsModal } from './components/modals/DefaultsSettingsModal';
 import { RouteOverviewModal } from './components/modals/RouteOverviewModal';
 import { ExportModal } from './components/modals/ExportModal';
+import { PlaytestModal } from './components/modals/PlaytestModal';
 import { useFlowStore } from './store/useFlowStore';
 import { UI_THEMES } from './utils/colors';
 
@@ -21,6 +22,7 @@ export const App: React.FC = () => {
   const { showLeft, showRight } = useFlowStore(s => s.ui);
   const setUi = useFlowStore(s => s.setUi);
   const [showExport, setShowExport] = useState(false);
+  const [showPlaytest, setShowPlaytest] = useState(false);
 
   const failedProject = useFlowStore(s => s.saveFailed ? s.getActiveProject() : null);
   const uiTheme = useFlowStore((s) => s.uiTheme);
@@ -56,6 +58,7 @@ export const App: React.FC = () => {
               onOpenCustomFields={() => setShowCustomFields(true)}
               onOpenDefaultsSettings={() => setShowDefaultsSettings(true)}
               onOpenExport={() => setShowExport(true)}
+              onOpenPlaytest={() => setShowPlaytest(true)}
             />
             <FlowCanvas exporting={showExport} canvasWrapperRef={canvasWrapperRef} />
           </div>
@@ -85,6 +88,9 @@ export const App: React.FC = () => {
             canvasWrapperRef={canvasWrapperRef}
             onClose={() => setShowExport(false)}
           />
+        )}
+        {showPlaytest && (
+          <PlaytestModal onClose={() => setShowPlaytest(false)} />
         )}
       </div>
     </ReactFlowProvider>
