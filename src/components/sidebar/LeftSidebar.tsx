@@ -1,3 +1,4 @@
+import { BoardInspectPanel } from './BoardInspectPanel';
 import { applySpoilers } from '../../utils/spoiler';
 import React, { useMemo, useState } from 'react';
 import {
@@ -25,11 +26,13 @@ interface LeftSidebarProps {
 }
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
+  const [tab, setTab] = useState('ルート一覧');
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
 
   const projects = useFlowStore((s) => s.projects);
   const activeProjectId = useFlowStore((s) => s.activeProjectId);
+  const saveFailed = useFlowStore(s => s.saveFailed);
   const project = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? projects[0],
     [projects, activeProjectId]
@@ -104,6 +107,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
         const parsed = normalizeProject(JSON.parse(String(reader.result)));
         if (parsed) {
           importProjectJson(parsed);
+          useFlowStore.getState().notify('JSONを読み込みました');
         } else {
           alert('有効なプロジェクトJSONファイルではありません。');
         }
@@ -209,6 +213,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
         </div>
       </div>
 
+      <div className="flex shrink-0 gap-1 border-b px-2 text-xs">
+        {['ルート一覧', '目次', '点検'].map(label => (
+          <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}
+            className="flex-1 border-b-2 border-transparent py-2 aria-pressed:border-indigo-500 aria-pressed:font-bold">{label}</button>
+        ))}
+      </div>
+      {tab !== 'ルート一覧' ? <BoardInspectPanel inspect={tab === '点検'} /> : <>
       {/* ルート全体マップ＆ボード追加ボタン */}
       <div
         className={`flex items-center gap-1.5 border-b px-3 py-2 ${
@@ -490,13 +501,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onOpenOverview }) => {
         </div>
       )}
 
+      </>}
       {/* フッター：サンプル復元 */}
       <div
         className={`border-t px-3 py-2 flex items-center justify-between text-[11px] text-slate-400 ${
           isLight ? 'border-slate-200' : 'border-slate-800/80'
         }`}
       >
-        <span>自動保存有効</span>
+        {saveFailed ? <span className="text-red-500">保存に失敗</span> : <span>自動保存有効</span>}
         <button
           type="button"
           onClick={() => {

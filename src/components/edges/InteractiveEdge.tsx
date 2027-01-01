@@ -1,5 +1,5 @@
 import { hasLabel, labelAnchor, labelBlock, labelSize, lineShift, placeLabel } from '../../utils/edgeLabel';
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -30,6 +30,12 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
   } = props;
 
   const [hovered, setHovered] = useState(false);
+  const editing = useFlowStore(s => s.editingEdgeId === id);
+  const originalLabel = useRef('');
+  const finish = () => {
+    if (useFlowStore.getState().editingEdgeId === id) useFlowStore.setState({ editingEdgeId: null });
+  };
+  const updateEdgeProps = useFlowStore(s => s.updateEdgeProps);
   const deleteEdge = useFlowStore((s) => s.deleteEdge);
   const setSelectedEdgeId = useFlowStore((s) => s.setSelectedEdgeId);
   const uiTheme = useFlowStore((s) => s.uiTheme);
@@ -76,7 +82,7 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
       ? (point?.centerX ?? (sourceX + targetX) / 2) - shift * Math.sign(targetY - sourceY) : undefined,
   }) : base;
 
-  const isActive = Boolean(hovered || selected);
+  const isActive = Boolean(hovered || selected || editing);
   const customHex = normalizeHex(data?.customColor);
   const accentColor = customHex ?? (data?.color ? ACCENT_COLORS[data.color]?.hex : undefined);
   const activeColor = accentColor ?? palette.selectedEdgeHex;
@@ -118,7 +124,7 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
           interactionWidth={28}
           style={
             isActive
-              ? { ...style, stroke: activeColor, strokeWidth: isThick ? 5 : 4 }
+              ? { ...style, stroke: activeColor, opacity: 1, strokeWidth: Math.max(Number(style?.strokeWidth ?? 0), isThick ? 5 : 4) }
               : style
           }
         />
@@ -132,14 +138,38 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
               zIndex: isActive ? 1002 : 1001,
               transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
               pointerEvents: 'all',
+              opacity: data?.dimmed && !isActive ? 0.15 : 1,
             }}
             onMouseEnter={() => setHovered(true)}
             onMouseLeave={() => setHovered(false)}
             className="nodrag nopan flex items-center"
           >
-            {labeled && (
+            {editing ? (
+              <textarea
+                autoFocus
+                aria-label="線ラベル"
+                className="nodrag nopan nowheel w-44 rounded border border-sky-500 bg-white p-1 text-xs text-slate-900"
+                value={String(label ?? '')}
+                onFocus={e => { originalLabel.current = e.currentTarget.value; }}
+                onChange={e => updateEdgeProps(id, { label: e.target.value })}
+                onBlur={finish}
+                onKeyDown={e => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.key === 'Escape') updateEdgeProps(id, { label: originalLabel.current });
+                    finish();
+                  }
+                }}
+              />
+            ) : labeled && (
               <button
                 type="button"
+                onDoubleClick={e => {
+                  e.stopPropagation();
+                  if (!useFlowStore.getState().connectMode) useFlowStore.setState({ editingEdgeId: id });
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setSelectedEdgeId(id);
@@ -180,7 +210,7 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
               </button>
             )}
 
-            {isActive && (
+            {isActive && !editing && (
               <span className={labeled ? 'absolute left-full flex w-max pl-1' : 'flex'}>
                 <button
                   type="button"

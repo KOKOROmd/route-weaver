@@ -1,6 +1,8 @@
 import { getHiddenNodeIds } from '../../utils/spoiler';
 import { resolveEdgeHandles } from '../../utils/autoLayout';
-import React, { useEffect, useMemo, useRef } from 'react';
+import { getPath, isCardDimmed } from '../../utils/emphasis';
+import { ShortcutHelp } from './ShortcutHelp';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ReactFlow,
   Background,
@@ -8,7 +10,7 @@ import {
   BackgroundVariant,
   ConnectionMode,
   MarkerType,
-  useReactFlow,
+  useReactFlow, useViewportStore,
   type NodeTypes,
   type EdgeTypes,
 } from '@xyflow/react';
@@ -17,7 +19,8 @@ import { FlowCardNode } from '../nodes/FlowCardNode';
 import { LaneNode } from '../nodes/LaneNode';
 import { InteractiveEdge } from '../edges/InteractiveEdge';
 import { DraggableMiniMap } from './DraggableMiniMap';
-import { useFlowStore } from '../../store/useFlowStore';
+import { ContextMenu, type MenuTarget } from './ContextMenu';
+import { useFlowStore, viewportSource } from '../../store/useFlowStore';
 import { ACCENT_COLORS, UI_THEMES, normalizeHex } from '../../utils/colors';
 import type { AppFlowEdge } from '../../types/flowchart';
 
@@ -31,11 +34,21 @@ const edgeTypes: EdgeTypes = {
   smoothstep: InteractiveEdge,
 };
 
+function isInput(target: EventTarget | null) {
+  return target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
+}
+
 interface FlowCanvasProps {
+  exporting: boolean;
   canvasWrapperRef: React.RefObject<HTMLDivElement | null>;
 }
 
-export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
+export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, exporting }) => {
+  const showHelp = useFlowStore(s => s.showHelp);
+  const lod = useFlowStore(s => s.ui.lod);
+  const zoomedOut = useViewportStore(s => s.transform[2] < 0.55);
+  const [menu, setMenu] = useState<MenuTarget | null>(null);
+  const pendingViewport = useFlowStore(s => s.pendingViewport);
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const palette = UI_THEMES[uiTheme];
 
@@ -51,9 +64,6 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
 
   const hidden = useMemo(() => getHiddenNodeIds(board.nodes, board.edges), [board.nodes, board.edges]);
   const hiddenKey = JSON.stringify([...hidden]);
-  const viewNodes = useMemo(() => board.nodes.map(n => hidden.has(n.id) ? { ...n, hidden: true } : n),
-    [board.nodes, hidden]);
-
   const onNodesChange = useFlowStore((s) => s.onNodesChange);
   const onEdgesChange = useFlowStore((s) => s.onEdgesChange);
   const onConnect = useFlowStore((s) => s.onConnect);
@@ -77,6 +87,29 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
   const startLaneLinkMode = useFlowStore((s) => s.startLaneLinkMode);
   const toggleNodeInLane = useFlowStore((s) => s.toggleNodeInLane);
 
+  const traceMode = useFlowStore(s => s.traceMode);
+  const searchQuery = useFlowStore(s => s.searchQuery);
+  const filterRouteTag = useFlowStore(s => s.filterRouteTag);
+  const filterLocation = useFlowStore(s => s.filterLocation);
+  const saveFocus = useFlowStore(s => s.saveFocus);
+  const selected = useMemo(() => board.nodes.filter(n => n.selected && !n.hidden && !hidden.has(n.id)), [board.nodes, hidden]);
+  const card = selected.length === 1 && selected[0].data.kind !== 'lane' && !board.edges.some(e => e.selected)
+    ? selected[0] : null;
+  const path = useMemo(() => {
+    if (!card || connectMode || laneLinkTargetLaneId || exporting) return null;
+    return getPath(board.edges.filter(e => !e.hidden && !hidden.has(e.source) && !hidden.has(e.target)), card.id, traceMode);
+  }, [card, connectMode, laneLinkTargetLaneId, exporting, board.edges, hidden, traceMode]);
+  const dimmed = useMemo(() => {
+    const filters = { searchQuery, filterRouteTag, filterLocation, saveFocus };
+    return new Set(board.nodes.filter(n => n.data.kind !== 'lane' && isCardDimmed(n.data, filters)).map(n => n.id));
+  }, [board.nodes, searchQuery, filterRouteTag, filterLocation, saveFocus]);
+  const viewNodes = useMemo(() => board.nodes.map(n => {
+    if (hidden.has(n.id)) return { ...n, hidden: true };
+    if (!path || n.data.kind === 'lane' || n.id === card?.id) return n;
+    const cls = path.nodeIds.has(n.id) ? 'rw-path' : dimmed.has(n.id) ? '' : 'rw-path-dim';
+    return cls ? { ...n, className: [n.className, cls].filter(Boolean).join(' ') } : n;
+  }), [board.nodes, hidden, path, card, dimmed]);
+
   const pendingFocusNodeId = useFlowStore((s) => s.pendingFocusNodeId);
   const clearPendingFocus = useFlowStore((s) => s.clearPendingFocus);
   const addNode = useFlowStore((s) => s.addNode);
@@ -84,7 +117,23 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
   const undo = useFlowStore((s) => s.undo);
   const redo = useFlowStore((s) => s.redo);
 
-  const { setCenter, fitView, screenToFlowPosition } = useReactFlow();
+  const { setCenter, fitView, screenToFlowPosition, getViewport, setViewport } = useReactFlow();
+  useEffect(() => {
+    viewportSource.get = getViewport;
+    return () => { delete viewportSource.get; };
+  }, [getViewport]);
+  useEffect(() => setMenu(null), [project.id, board.id]);
+
+  function openMenu(e: React.MouseEvent | MouseEvent, type: MenuTarget['type'], id = '') {
+    if (isInput(e.target)) return;
+    e.preventDefault();
+    if (type === 'node') {
+      if (selected.length > 1 && selected.some(n => n.id === id)) type = 'selection';
+      else setSelectedNodeId(id);
+    }
+    if (type === 'edge') setSelectedEdgeId(id);
+    setMenu({ x: e.clientX, y: e.clientY, type, id });
+  }
   const prevBoardIdRef = useRef<string>(board.id);
 
   const sourceNodeTitle = useMemo(() => {
@@ -100,6 +149,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
 
   // ボード切替やジャンプ指定時にビューを合わせる
   useEffect(() => {
+    if (pendingViewport) {
+      setViewport(pendingViewport);
+      prevBoardIdRef.current = board.id;
+      useFlowStore.setState({ pendingViewport: null });
+      return;
+    }
     const timer = setTimeout(() => {
       if (pendingFocusNodeId) {
         const target = board.nodes.find((n) => n.id === pendingFocusNodeId);
@@ -123,11 +178,46 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     }, 40);
 
     return () => clearTimeout(timer);
-  }, [board.id, pendingFocusNodeId, board.nodes, hidden, setCenter, fitView, clearPendingFocus]);
+  }, [board.id, pendingViewport, setViewport, pendingFocusNodeId, board.nodes, hidden, setCenter, fitView, clearPendingFocus]);
 
   // Ctrl+Z / Ctrl+Y ＆ Escape（接続モード・枠リンクモード終了）ショートカット
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || isInput(e.target)) return;
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (showHelp) {
+        if (e.key === 'Escape' || (plain && !e.repeat && e.key === '?')) useFlowStore.setState({ showHelp: false });
+        return;
+      }
+      if (document.querySelector('.fixed.inset-0')) return;
+      const key = e.key.toLowerCase();
+      if (plain && key === '?') {
+        if (!e.repeat) useFlowStore.setState({ showHelp: true });
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'c' && selected.length && !window.getSelection()?.toString()) {
+        e.preventDefault();
+        if (!e.repeat) useFlowStore.getState().copyNodes(selected.map(n => n.id));
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'v' && useFlowStore.getState().clipboard) {
+        e.preventDefault();
+        const rect = canvasWrapperRef.current?.getBoundingClientRect();
+        if (!e.repeat && rect) useFlowStore.getState().pasteClipboard(screenToFlowPosition({
+          x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+        }));
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'd' && selected.length) {
+        e.preventDefault();
+        if (!e.repeat) useFlowStore.getState().duplicateNode(selected.map(n => n.id));
+        return;
+      }
+      if (!e.repeat && plain && card && !card.data.spoilerMasked) {
+        if (key === 'f2') useFlowStore.setState({ titleEditNodeId: card.id });
+        if (key === 'n') useFlowStore.getState().addConnectedChild(card.id, e.shiftKey ? 'right' : 'down');
+        if (key === 'b' && !e.shiftKey) useFlowStore.getState().addBranchPair(card.id, 'down');
+      }
       if (e.key === 'Escape') {
         if (laneLinkTargetLaneId) {
           startLaneLinkMode(null);
@@ -137,16 +227,6 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
           setConnectMode(false);
           return;
         }
-      }
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -162,7 +242,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo, connectMode, setConnectMode, laneLinkTargetLaneId, startLaneLinkMode]);
+  }, [canvasWrapperRef, screenToFlowPosition, showHelp, selected, card, undo, redo, connectMode, setConnectMode, laneLinkTargetLaneId, startLaneLinkMode]);
 
   // ノード位置関係から最適な接続面を自動補完し、テーマに合わせた色・矢印を設定
   const styledEdges: AppFlowEdge[] = useMemo(() => {
@@ -170,13 +250,15 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     return board.edges.map((edge) => {
       const { sourceHandle, targetHandle } = resolveEdgeHandles(edge, nodeMap, board.edges);
 
+      const onPath = path?.edgeIds.has(edge.id);
+      const fade = !edge.selected && (dimmed.has(edge.source) || dimmed.has(edge.target) || (path && !onPath));
       const customHex = normalizeHex(edge.data?.customColor);
       const colorKey = edge.data?.color;
       const strokeHex = customHex
         ? customHex
         : colorKey
         ? ACCENT_COLORS[colorKey]?.hex ?? '#6366f1'
-        : edge.selected
+        : edge.selected || onPath
         ? palette.selectedEdgeHex
         : palette.defaultEdgeHex;
 
@@ -193,6 +275,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         ...edge,
         ...(hidden.has(edge.source) || hidden.has(edge.target) ? { hidden: true } : {}),
         type: 'interactive',
+        data: fade ? { ...edge.data, dimmed: true } : edge.data,
         sourceHandle,
         targetHandle,
         reconnectable: true,
@@ -201,23 +284,29 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         style: {
           ...edge.style,
           stroke: strokeHex,
-          strokeWidth:
-            lineStyle === 'thick'
-              ? edge.selected
-                ? 4.6
-                : 3.6
-              : edge.selected
-              ? 3
-              : 2.2,
+          ...(fade ? { opacity: 0.15 } : {}),
+          strokeWidth: (lineStyle === 'thick' ? (edge.selected ? 4.6 : 3.6) : (edge.selected ? 3 : 2.2))
+            + (onPath ? 1.5 : 0),
           strokeDasharray: lineStyle === 'dashed' ? '6 4' : undefined,
         },
       };
     });
-  }, [board.edges, board.nodes, hidden, palette]);
+  }, [board.edges, board.nodes, hidden, palette, path, dimmed]);
 
   return (
     <div
       ref={canvasWrapperRef}
+      data-lod={zoomedOut && lod && !exporting ? '' : undefined}
+      onKeyDownCapture={e => {
+        if (!e.key.startsWith('Arrow') || isInput(e.target) || e.nativeEvent.isComposing ||
+            document.querySelector('.fixed.inset-0') || !(e.target instanceof Element)) return;
+        const node = e.target.closest('.react-flow__node');
+        const moving = selected.filter(n => n.draggable !== false);
+        if (moving.length && (node ? moving.some(n => n.id === node.getAttribute('data-id'))
+          : e.target.closest('.react-flow__nodesselection-rect'))) {
+          pushSnapshot('move:' + moving.map(n => n.id).join(','));
+        }
+      }}
       style={{ backgroundColor: palette.canvasBgHex }}
       className="relative h-full w-full flex-1 transition-colors duration-200"
     >
@@ -265,7 +354,15 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         </div>
       )}
 
+      {showHelp && <ShortcutHelp onClose={() => useFlowStore.setState({ showHelp: false })} />}
+      {menu && <ContextMenu menu={menu} selected={selected.map(n => n.id)} close={() => setMenu(null)} />}
       <ReactFlow
+        disableKeyboardA11y={showHelp}
+        onMoveStart={() => setMenu(null)}
+        onPaneContextMenu={e => openMenu(e, 'pane')}
+        onNodeContextMenu={(e, n) => openMenu(e, 'node', n.id)}
+        onEdgeContextMenu={(e, edge) => openMenu(e, 'edge', edge.id)}
+        onSelectionContextMenu={e => openMenu(e, 'selection')}
         multiSelectionKeyCode={['Control', 'Meta', 'Shift']}
         elementsSelectable={!connectMode}
         nodes={viewNodes}
@@ -296,7 +393,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         onEdgeClick={(e, edge) => {
           if (!e.ctrlKey && !e.metaKey && !e.shiftKey) setSelectedEdgeId(edge.id);
         }}
+        onEdgeDoubleClick={(_, edge) => {
+          if (!connectMode) useFlowStore.setState({ editingEdgeId: edge.id });
+        }}
         onPaneClick={() => {
+          useFlowStore.setState({ editingEdgeId: null });
           setSelectedNodeId(null);
           setSelectedEdgeId(null);
         }}
@@ -315,7 +416,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         fitViewOptions={{ padding: 0.18 }}
         minZoom={0.05}
         maxZoom={2.2}
-        deleteKeyCode={['Delete', 'Backspace']}
+        deleteKeyCode={showHelp ? null : ['Delete', 'Backspace']}
       >
         <Background
           variant={BackgroundVariant.Dots}

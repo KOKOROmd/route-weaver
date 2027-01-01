@@ -30,6 +30,8 @@ function common<T>(values: T[]) {
 }
 
 export function BulkInspector({ nodes, project, panelClass, inputClass, headerBorderClass }: Props) {
+  const align = useFlowStore(s => s.alignSelected);
+  const wrap = useFlowStore(s => s.wrapInLane);
   const setSpoiler = useFlowStore(s => s.setSpoiler);
   const update = useFlowStore(s => s.updateNodeData);
   const duplicate = useFlowStore(s => s.duplicateNode);
@@ -82,6 +84,14 @@ export function BulkInspector({ nodes, project, panelClass, inputClass, headerBo
         </div>
       </div>
       <div className="space-y-3 overflow-y-auto p-3.5 text-[11px] font-medium">
+        {cards.length > 0 && <div className="flex flex-wrap gap-1">
+          {([['left', '左揃え'], ['centerX', '左右中央'], ['right', '右揃え'],
+            ['top', '上揃え'], ['centerY', '上下中央'], ['bottom', '下揃え'],
+            ['distributeX', '横等間隔'], ['distributeY', '縦等間隔']] as const)
+            .map(([mode, label]) => cards.length >= (mode.startsWith('distribute') ? 3 : 2) &&
+              <button key={mode} className="rounded border px-2 py-1" onClick={() => align(cardIds, mode)}>{label}</button>)}
+          <button className="rounded border px-2 py-1" onClick={() => wrap(cardIds)}>枠で囲む</button>
+        </div>}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span>色・スタイル</span>

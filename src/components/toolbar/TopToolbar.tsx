@@ -1,5 +1,7 @@
+import { useDismiss } from '../common/useDismiss';
 import { applySpoilers, getHiddenNodeIds, spoilExceptStart } from '../../utils/spoiler';
-import React, { useMemo, useState } from 'react';
+import { findFreePosition } from '../../utils/nodeDimensions';
+import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import {
   Save,
@@ -76,18 +78,36 @@ const THEME_OPTIONS: {
   { mode: 'dark', label: 'ダーク', icon: Moon },
 ];
 
+function Dropdown({ label, children }: { label: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useDismiss(ref, () => setOpen(false));
+  return (
+    <div className="relative" ref={open ? ref : null}>
+      <button className="rounded-lg border px-2 py-1.5 text-xs" aria-expanded={open}
+        onClick={() => setOpen(!open)}>{label} ▾</button>
+      {open && <div className="theme-surface absolute right-0 top-full z-50 mt-1 flex max-h-[65vh] w-max max-w-[90vw] flex-col gap-1 overflow-auto rounded-lg border border-slate-700 bg-slate-900 p-2 text-xs text-slate-100 shadow-lg"
+        onClick={e => { if ((e.target as Element).closest('button')) setOpen(false); }}>
+        {children}
+      </div>}
+    </div>
+  );
+}
+
 export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleLeft,
   onToggleRight,
   onOpenCustomFields,
   onOpenExport,
 }) => {
+  const lod = useFlowStore(s => s.ui.lod);
+  const setUi = useFlowStore(s => s.setUi);
   const saveFocus = useFlowStore(s => s.saveFocus);
   const toggleSaveFocus = useFlowStore(s => s.toggleSaveFocus);
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const setUiTheme = useFlowStore((s) => s.setUiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
-  const { fitView } = useReactFlow();
+  const { fitView, screenToFlowPosition } = useReactFlow();
 
   const project = useFlowStore((s) =>
     s.projects.find((p) => p.id === s.activeProjectId) ?? s.projects[0]
@@ -102,6 +122,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const boardHistory = useFlowStore((s) => s.boardHistory);
   const goBackBoard = useFlowStore((s) => s.goBackBoard);
   const addNode = useFlowStore((s) => s.addNode);
+  const addCentered = (kind: FlowNodeKind) => {
+    const rect = document.querySelector('.react-flow')?.getBoundingClientRect();
+    if (!rect) return;
+    const center = screenToFlowPosition({
+      x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+    }, { snapToGrid: false });
+    const size = kind === 'lane' ? { width: 760, height: 280 } : { width: 300, height: 150 };
+    addNode(kind, findFreePosition(center, size, board.nodes));
+  };
+  const traceMode = useFlowStore(s => s.traceMode);
   const addSwimlaneBatch = useFlowStore((s) => s.addSwimlaneBatch);
 
   const connectMode = useFlowStore((s) => s.connectMode);
@@ -109,8 +139,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
   const undo = useFlowStore((s) => s.undo);
   const redo = useFlowStore((s) => s.redo);
-  const pastCount = useFlowStore((s) => s.past.length);
-  const futureCount = useFlowStore((s) => s.future.length);
+  const canUndo = useFlowStore(s => s.past.some(e => 'deleted' in e || e.boardId === board.id));
+  const canRedo = useFlowStore(s => s.future.some(e => 'deleted' in e || e.boardId === board.id));
   const autoLayoutActiveBoard = useFlowStore((s) => s.autoLayoutActiveBoard);
   const resolveOverlapsActiveBoard = useFlowStore((s) => s.resolveOverlapsActiveBoard);
   const setAllNodesMinimized = useFlowStore((s) => s.setAllNodesMinimized);
@@ -126,6 +156,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const [showLaneMenu, setShowLaneMenu] = useState(false);
   const [laneText, setLaneText] = useState('Turn 1, Turn 2, Turn 3');
   const [laneOrientation, setLaneOrientation] = useState<'horizontal' | 'vertical'>('horizontal');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const activeHit = useRef<HTMLButtonElement>(null);
+  const [hitIndex, setHitIndex] = useState(0);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
 
   const cardNodes = useMemo(
@@ -155,6 +188,22 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       locations: Array.from(locs),
     };
   }, [cardNodes, hidden]);
+
+  useEffect(() => {
+    const focusSearch = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k' || e.isComposing ||
+          e.repeat || document.querySelector('.fixed.inset-0')) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+  useEffect(() => setHitIndex(0), [searchQuery]);
+  useEffect(() => {
+    if (showSearchDropdown) activeHit.current?.scrollIntoView({ block: 'nearest' });
+  }, [hitIndex, showSearchDropdown]);
 
   // 全ボード横断検索ヒット一覧
   const crossBoardHits = useMemo(() => {
@@ -201,7 +250,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         }
       }
     }
-    return hits.slice(0, 15);
+    return hits;
   }, [project.boards, searchQuery]);
 
   const groupBoxClass = isLight
@@ -254,7 +303,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <button
                 key={btn.kind}
                 type="button"
-                onClick={() => addNode(btn.kind)}
+                onClick={() => addCentered(btn.kind)}
                 className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition ${toolBtnClass}`}
               >
                 <Icon
@@ -300,7 +349,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    addNode('lane');
+                    addCentered('lane');
                     setShowLaneMenu(false);
                   }}
                   className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700 transition"
@@ -399,7 +448,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         <div className={`flex items-center gap-0.5 rounded-xl border p-1 ${groupBoxClass}`}>
           <button
             type="button"
-            disabled={pastCount === 0}
+            disabled={!canUndo}
             onClick={undo}
             title="元に戻す (Ctrl+Z)"
             className={`rounded-lg p-1.5 disabled:opacity-30 transition ${toolBtnClass}`}
@@ -408,7 +457,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </button>
           <button
             type="button"
-            disabled={futureCount === 0}
+            disabled={!canRedo}
             onClick={redo}
             title="やり直す (Ctrl+Y)"
             className={`rounded-lg p-1.5 disabled:opacity-30 transition ${toolBtnClass}`}
@@ -422,11 +471,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           />
 
+          <Dropdown label="整列">
           <button
             type="button"
             onClick={() => autoLayoutActiveBoard('TB')}
             title="時間軸が同じノードを同じ行（横一列）に揃え、重ならないよう縦に自動整列します"
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${toolBtnClass}`}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition text-slate-100 hover:bg-slate-800`}
           >
             <ArrowDownWideNarrow className="h-3.5 w-3.5 text-indigo-500" />
             <span>縦整列(時間軸)</span>
@@ -436,7 +486,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             type="button"
             onClick={() => autoLayoutActiveBoard('LR')}
             title="時間軸が同じノードを同じ列（縦一列）に揃え、重ならないよう横に自動整列します"
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${toolBtnClass}`}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition text-slate-100 hover:bg-slate-800`}
           >
             <ArrowRightFromLine className="h-3.5 w-3.5 text-indigo-500" />
             <span>横整列(時間軸)</span>
@@ -446,44 +496,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             type="button"
             onClick={resolveOverlapsActiveBoard}
             title="現在の自由配置を維持したまま、重なっているノードだけをすべて離します"
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
-              isLight
-                ? 'text-amber-800 hover:bg-amber-100'
-                : 'text-amber-300 hover:bg-slate-800'
-            }`}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition text-amber-300 hover:bg-slate-800`}
           >
             <LayoutGrid className="h-3.5 w-3.5 text-amber-500" />
             <span>被り解消</span>
           </button>
 
+          </Dropdown>
           <div
             className={`mx-0.5 h-4 w-px ${
               isLight ? 'bg-slate-300' : 'bg-slate-800'
             }`}
           />
-
-          <button
-            type="button"
-            onClick={() => setAllNodesMinimized(!allMinimized)}
-            title={
-              allMinimized
-                ? 'すべてのノードを通常表示に展開'
-                : 'すべてのノードを最小表示に折りたたむ'
-            }
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${toolBtnClass}`}
-          >
-            {allMinimized ? (
-              <>
-                <Maximize2 className="h-3.5 w-3.5 text-sky-500" />
-                <span>全展開</span>
-              </>
-            ) : (
-              <>
-                <Minimize2 className="h-3.5 w-3.5 text-sky-500" />
-                <span>全最小化</span>
-              </>
-            )}
-          </button>
 
           <button
             type="button"
@@ -499,34 +523,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
       {/* 右側：背景テーマ切替・横断検索・フィルタ・項目設定・書き出し */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {/* 背景テーマ切替（通常ライト / ペーパー / ダーク） */}
-        <div
-          className={`flex items-center rounded-xl border p-0.5 ${groupBoxClass}`}
-          title="背景・画面テーマを切り替え"
-        >
-          {THEME_OPTIONS.map((opt) => {
-            const Icon = opt.icon;
-            const active = uiTheme === opt.mode;
-            return (
-              <button
-                key={opt.mode}
-                type="button"
-                onClick={() => setUiTheme(opt.mode)}
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
-                  active
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : isLight
-                    ? 'text-slate-600 hover:text-slate-900'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Icon className="h-3 w-3" />
-                <span>{opt.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         {/* 横断検索ボックス */}
         <div className="relative">
           <div
@@ -539,9 +535,23 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <Search className="h-3.5 w-3.5 text-slate-400 mr-1.5" />
             <input
               type="text"
+              ref={searchRef}
               value={searchQuery}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setHitIndex(i => Math.max(0, Math.min(crossBoardHits.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))));
+                } else if (e.key === 'Enter' || e.key === 'Escape') {
+                  e.preventDefault();
+                  const hit = crossBoardHits[hitIndex];
+                  if (e.key === 'Enter' && hit) setActiveBoard(hit.boardId, hit.nodeId);
+                  setShowSearchDropdown(false);
+                  e.currentTarget.blur();
+                }
+              }}
               onFocus={() => setShowSearchDropdown(true)}
-              onBlur={() => setTimeout(() => setShowSearchDropdown(false), 180)}
+              onBlur={() => setShowSearchDropdown(false)}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 setShowSearchDropdown(true);
@@ -572,8 +582,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                   一致するノードが見つかりません
                 </div>
               ) : (
-                crossBoardHits.map((hit) => (
+                crossBoardHits.map((hit, i) => (
                   <button
+                    ref={i === hitIndex ? activeHit : undefined}
+                    style={i === hitIndex ? { backgroundColor: 'rgba(56,189,248,0.25)' } : undefined}
                     key={`${hit.boardId}_${hit.nodeId}`}
                     type="button"
                     onMouseDown={() => setActiveBoard(hit.boardId, hit.nodeId)}
@@ -644,8 +656,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </select>
         )}
 
-        {cardNodes.length > 0 && (
-          <div className="flex items-center gap-1 whitespace-nowrap text-xs">
+        {cardNodes.length > 0 && <Dropdown label={hasSpoilers ? 'ネタバレ ●' : 'ネタバレ'}>
+          <div className="flex flex-wrap items-center gap-1 whitespace-nowrap text-xs">
             開始以外：
             {[
               { label: '非表示', fold: true, mask: false, title: '開始より先を隠します（開始につながらないカードは伏せ字）' },
@@ -660,7 +672,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               </button>
             ))}
           </div>
-        )}
         {hasSpoilers && (
           <button type="button"
             onClick={() => setSpoiler(cardNodes.map(n => n.id), { branchCollapsed: false, spoilerMasked: false })}
@@ -668,6 +679,81 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             すべて解除（非表示 {hidden.size}件・伏せ字 {maskedCount}件）
           </button>
         )}
+        </Dropdown>}
+        <Dropdown label="表示">
+        {/* 背景テーマ切替（通常ライト / ペーパー / ダーク） */}
+        <div
+          className={`flex items-center rounded-xl border p-0.5 border-slate-700 bg-slate-950`}
+          title="背景・画面テーマを切り替え"
+        >
+          {THEME_OPTIONS.map((opt) => {
+            const Icon = opt.icon;
+            const active = uiTheme === opt.mode;
+            return (
+              <button
+                key={opt.mode}
+                type="button"
+                onClick={() => setUiTheme(opt.mode)}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  active
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-300 hover:text-slate-100'
+                }`}
+              >
+                <Icon className="h-3 w-3" />
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+          <button
+            type="button"
+            onClick={() => setAllNodesMinimized(!allMinimized)}
+            title={
+              allMinimized
+                ? 'すべてのノードを通常表示に展開'
+                : 'すべてのノードを最小表示に折りたたむ'
+            }
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition text-slate-100 hover:bg-slate-800`}
+          >
+            {allMinimized ? (
+              <>
+                <Maximize2 className="h-3.5 w-3.5 text-sky-500" />
+                <span>全展開</span>
+              </>
+            ) : (
+              <>
+                <Minimize2 className="h-3.5 w-3.5 text-sky-500" />
+                <span>全最小化</span>
+              </>
+            )}
+          </button>
+
+          <button className="rounded border px-2 py-1" aria-pressed={lod} onClick={() => setUi({ lod: !lod })}>
+            縮小時の簡易表示（{lod ? 'ON' : 'OFF'}）
+          </button>
+        <button
+          type="button"
+          aria-pressed={traceMode === 'all'}
+          onClick={() => useFlowStore.setState({ traceMode: traceMode === 'all' ? 'direct' : 'all' })}
+          className={`rounded-lg border px-2 py-1.5 text-xs ${traceMode === 'all' ? 'bg-sky-700 text-white' : ''}`}
+        >
+          全体トレース
+        </button>
+        <button
+          type="button"
+          onClick={onOpenCustomFields}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-500" />
+          項目設定
+        </button>
+
+          <button className="rounded border px-2 py-1" onClick={() => useFlowStore.setState({ showHelp: true })}>
+            ショートカット一覧
+          </button>
+        </Dropdown>
         <button
           type="button"
           aria-pressed={saveFocus}
@@ -680,19 +766,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <Save className="h-3.5 w-3.5" />
           セーブ強調
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenCustomFields}
-          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-            isLight
-              ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-500" />
-          項目設定
         </button>
 
         <button

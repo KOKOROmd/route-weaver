@@ -306,6 +306,24 @@ export function downloadTextFile(
   URL.revokeObjectURL(url);
 }
 
+export function getImageLayout(nodes: AppFlowNode[]) {
+  const bounds = getNodesBounds(nodes);
+  const padding = 80;
+  const imageWidth = Math.max(960, Math.min(4200, Math.round(bounds.width + padding * 2)));
+  const imageHeight = Math.max(640, Math.min(4200, Math.round(bounds.height + padding * 2)));
+
+  const viewport = getViewportForBounds(
+    bounds,
+    imageWidth,
+    imageHeight,
+    0.001,
+    1.5,
+    0.1
+  );
+
+  return { width: imageWidth, height: imageHeight, viewport, shrunk: viewport.zoom < 0.25 };
+}
+
 export async function exportBoardAsImage(
   canvasWrapperEl: HTMLElement,
   nodes: AppFlowNode[],
@@ -320,20 +338,7 @@ export async function exportBoardAsImage(
     throw new Error('書き出し対象のノードが存在しません。');
   }
 
-  const bounds = getNodesBounds(nodes);
-  const padding = 80;
-  const imageWidth = Math.max(960, Math.min(4200, Math.round(bounds.width + padding * 2)));
-  const imageHeight = Math.max(640, Math.min(4200, Math.round(bounds.height + padding * 2)));
-
-  const viewport = getViewportForBounds(
-    bounds,
-    imageWidth,
-    imageHeight,
-    0.25,
-    1.5,
-    0.1
-  );
-
+  const { width: imageWidth, height: imageHeight, viewport } = getImageLayout(nodes);
   const options = {
     backgroundColor,
     width: imageWidth,

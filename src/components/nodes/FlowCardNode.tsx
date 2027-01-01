@@ -1,5 +1,6 @@
 import { applySpoilers, countHiddenAfter, expandAll, expandOneStep, getHiddenNodeIds, maskNodeData } from '../../utils/spoiler';
-import React, { memo, useMemo, useState } from 'react';
+import { cardEmphasis } from '../../utils/emphasis';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
   Play,
@@ -134,48 +135,20 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   }, [connectMode, connectSourceNodeId, id, board.edges]);
 
   // 検索・フィルタ一致判定
-  const hasActiveFilter =
-    searchQuery.trim() !== '' ||
-    filterRouteTag.trim() !== '' ||
-    filterLocation.trim() !== '';
-
-  let matchesFilter = !view.spoilerMasked;
-  if (searchQuery.trim()) {
-    const q = searchQuery.toLowerCase();
-    const customText = Object.values(view.customValues ?? {})
-      .map(String)
-      .join(' ')
-      .toLowerCase();
-    const haystack = [
-      view.title,
-      view.summary,
-      view.location,
-      view.timeLabel,
-      view.saveNumber,
-      view.saveTiming,
-      view.seasonOrPhase,
-      view.routeTag,
-      customText,
-    ]
-      .join(' ')
-      .toLowerCase();
-    if (!haystack.includes(q)) matchesFilter = false;
-  }
-  if (filterRouteTag && view.routeTag !== filterRouteTag) {
-    matchesFilter = false;
-  }
-  if (filterLocation && view.location !== filterLocation) {
-    matchesFilter = false;
-  }
-
   const visibleCustomFields = project.customFields.filter((cf) => {
     if (!cf.showOnCard) return false;
     const val = view.customValues?.[cf.id];
     return val !== undefined && val !== '' && val !== false;
   });
 
-  const dimmed = (hasActiveFilter && !matchesFilter) || (saveFocus && !saveInfo);
-  const highlighted = hasActiveFilter && matchesFilter;
+  const { dimmed, highlighted } = cardEmphasis(data, { searchQuery, filterRouteTag, filterLocation, saveFocus });
+  const editRequested = useFlowStore(s => s.titleEditNodeId === id);
+  useEffect(() => {
+    if (!editRequested) return;
+    if (!data.spoilerMasked) startTitleEdit();
+    useFlowStore.setState({ titleEditNodeId: null });
+  }, [editRequested]);
+
   const isMinimized = Boolean(view.minimized);
 
   // Mermaid style 風のカスタム配色解決
@@ -261,6 +234,8 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
 
   return (
     <div
+      data-card=""
+      data-editing={isEditingTitle ? '' : undefined}
       style={cardInlineStyle}
       className={`group relative ${saveInfo ? `outline-double outline-4 outline-offset-3 ${isLight ? 'outline-rose-600' : 'outline-rose-400'}` : ''} ${
         isMinimized ? 'w-[235px]' : 'w-[292px]'
@@ -297,6 +272,13 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           </span>
         </>
       )}
+      <div className="rw-lod pointer-events-none absolute inset-0 items-center gap-2 overflow-hidden rounded-[inherit] border-l-8 px-3"
+        style={{ borderColor: ACCENT_COLORS[kindMeta.defaultColor].hex, color: resolvedTextColor }}>
+        <Icon className="h-7 w-7 shrink-0" />
+        <strong className={isMinimized ? 'line-clamp-2 break-all text-xl leading-tight' : 'line-clamp-3 break-all text-2xl leading-tight'}>
+          {view.title || '無題'}
+        </strong>
+      </div>
       {/* 4方向の大きめ接続ハンドル（ドラッグでも簡単に線をつなげる） */}
       <Handle
         type="target"
@@ -368,6 +350,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
         </div>
       )}
 
+      <div className="rw-detail contents">
       {/* カードヘッダー：種別・ルートタグ・接続ボタン・最小化トグル */}
       <div
         style={{
@@ -810,6 +793,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           )}
         </>
       )}
+      </div>
       {view.branchCollapsed && (
         <div className={`absolute -bottom-3 left-2 z-10 flex items-center gap-2 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold shadow ${cardBorder} ${badgeText} ${isLight ? 'bg-white' : 'bg-slate-900'}`}>
           +{hiddenCount}件

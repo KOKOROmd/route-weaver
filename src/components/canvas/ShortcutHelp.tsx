@@ -1,0 +1,30 @@
+const shortcuts = [
+  ['Ctrl / Cmd + K', '横断検索'],
+  ['Ctrl / Cmd + Z', '元に戻す'],
+  ['Ctrl / Cmd + Y', 'やり直す'],
+  ['Delete', '選択を削除'],
+  ['Ctrl / Cmd + C', '選択ノードをコピー'],
+  ['Ctrl / Cmd + V', 'キャンバス中央に貼り付け'],
+  ['Ctrl / Cmd + D', '選択ノードを複製'],
+  ['F2', 'タイトルを編集'],
+  ['N / Shift + N', '下 / 右に子を追加'],
+  ['B', '下に分岐を追加'],
+  ['?', 'この一覧を開閉'],
+  ['Escape', '一覧を閉じる'],
+];
+
+export function ShortcutHelp({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="ショートカット" onClick={e => e.stopPropagation()}
+        className="theme-surface max-h-[90vh] overflow-y-auto rounded-xl bg-slate-900 p-5 text-sm text-slate-100 shadow-xl">
+        <h2 className="mb-3 font-bold">ショートカット</h2>
+        <dl className="grid grid-cols-2 gap-2">
+          {shortcuts.map(([key, action]) => (
+            <div className="contents" key={key}><dt><kbd>{key}</kbd></dt><dd>{action}</dd></div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  );
+}

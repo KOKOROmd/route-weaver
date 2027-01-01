@@ -42,6 +42,21 @@ import type {
   NodeShape,
 } from '../../types/flowchart';
 
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  const closed = useFlowStore(s => s.ui.closedSections);
+  const setUi = useFlowStore(s => s.setUi);
+  const open = !closed.includes(title);
+  return (
+    <details open={open} className="space-y-2">
+      <summary className="cursor-pointer font-bold" onClick={e => {
+        e.preventDefault();
+        setUi({ closedSections: open ? [...closed, title] : closed.filter(t => t !== title) });
+      }}>{title}</summary>
+      {children}
+    </details>
+  );
+}
+
 interface RightInspectorProps {
   onOpenCustomFields: () => void;
 }
@@ -278,6 +293,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
           {spoilerButtons}
           {/* 基本タイトル・種別・色 */}
+          <Section title="基本">
           <div className="space-y-2.5">
             <div>
               <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
@@ -363,7 +379,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               </div>
             )}
+          </div>
+          </Section>
 
+            <Section title="色・スタイル">
             {/* カラーパレット（基本8色 ＋ Mermaid style風の自由配色・枠線・形状） */}
             <div className={`rounded-xl border p-2.5 space-y-2.5 ${subBoxClass}`}>
               <div className="flex items-center justify-between">
@@ -553,10 +572,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               )}
             </div>
-          </div>
+            </Section>
 
           {/* ===== 枠/レーン専用：対象ノードとのリンク・自動追従エリア ===== */}
           {isLane && (
+            <Section title="枠のリンク">
             <div
               className={`rounded-xl border p-3 space-y-2.5 ${
                 isLight
@@ -727,10 +747,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               )}
             </div>
+            </Section>
           )}
 
           {/* ===== 通常ノード側：所属する枠/レーンのリンク切替 ===== */}
           {!isLane && laneNodes.length > 0 && (
+            <Section title="所属する枠">
             <div
               className={`rounded-xl border p-3 space-y-2 ${
                 isLight
@@ -787,10 +809,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 })}
               </div>
             </div>
+            </Section>
           )}
 
           {/* ===== 既存ノードとの簡単接続・切り離しエリア ===== */}
           {!isLane && (
+            <Section title="接続">
             <div
               className={`rounded-xl border p-3 space-y-2.5 ${
                 isLight
@@ -958,9 +982,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               )}
             </div>
+            </Section>
           )}
 
           {/* 専用エリア：場所・時間（ターン数・季節・話数など） */}
+          <Section title="場所・時間">
           <div
             className={`rounded-xl border p-3 space-y-2.5 ${
               isLight
@@ -1135,9 +1161,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </div>
             </div>
           )}
+          </Section>
 
           {/* 概要・メモ */}
           {!isLane && (
+            <Section title="概要">
             <div>
               <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
                 内容・シナリオメモ
@@ -1152,10 +1180,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 className={`w-full rounded-lg border px-2.5 py-2 text-xs leading-relaxed outline-none resize-y ${inputClass}`}
               />
             </div>
+            </Section>
           )}
 
           {/* 別ボード（別ルート・別話数）へのジャンプ接続 */}
           {!isLane && (
+            <Section title="ジャンプ接続">
             <div
               className={`rounded-xl border p-3 space-y-2 ${
                 isLight
@@ -1228,10 +1258,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </>
               )}
             </div>
+            </Section>
           )}
 
           {/* カスタム項目入力エリア */}
           {!isLane && (
+            <Section title="カスタム項目">
             <div className={`rounded-xl border p-3 space-y-2.5 ${subBoxClass}`}>
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold">カスタム項目</span>
@@ -1324,6 +1356,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               )}
             </div>
+            </Section>
           )}
         </div>
       </aside>
@@ -1354,6 +1387,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <Unlink className="h-3 w-3" />
             切り離す
           </button>
+        </div>
+        <div className="flex gap-2 px-3 py-2 text-xs">
+          <button className="rounded border px-2 py-1" onClick={() => useFlowStore.getState().reverseEdge(selectedEdge.id)}>向きを反転</button>
+          <button className="rounded border px-2 py-1" onClick={() => useFlowStore.getState().insertNodeOnEdge(selectedEdge.id)}>途中にノードを挿入</button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">

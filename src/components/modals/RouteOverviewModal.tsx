@@ -1,3 +1,5 @@
+import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
+import { layoutOverview } from '../../utils/overviewLayout';
 import { applySpoilers } from '../../utils/spoiler';
 import React, { useMemo } from 'react';
 import { X, Network, ArrowRight, ExternalLink, MapPin, Clock } from 'lucide-react';
@@ -16,6 +18,10 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
   );
   const setActiveBoard = useFlowStore((s) => s.setActiveBoard);
 
+  const [diagram, setDiagram] = React.useState(false);
+  const boards = useMemo(() => project.boards.map(applySpoilers), [project.boards]);
+  const graph = useMemo(() => layoutOverview(boards), [boards]);
+
   // 全ボード間のリンク関係を抽出
   const relations = useMemo(() => {
     const links: {
@@ -29,7 +35,7 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
       toNodeTitle?: string;
     }[] = [];
 
-    const boards = project.boards.map(applySpoilers);
+
     for (const b of boards) {
       for (const n of b.nodes) {
         if (!n.data.linkedBoardId) continue;
@@ -51,7 +57,7 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
       }
     }
     return links;
-  }, [project.boards]);
+  }, [boards]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
@@ -77,10 +83,22 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="flex gap-2 px-5 pt-3 text-xs">
+          {['リスト表示', '構造図表示'].map((label, i) => (
+            <button key={label} aria-pressed={diagram === Boolean(i)} onClick={() => setDiagram(Boolean(i))}
+              className="rounded border px-3 py-1 aria-pressed:bg-indigo-600 aria-pressed:text-white">{label}</button>
+          ))}
+        </div>
+        {diagram ? <div className="h-[55vh]">
+          <ReactFlowProvider>
+            <ReactFlow {...graph} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+              deleteKeyCode={null} fitView minZoom={0.05}
+              onNodeClick={(_, n) => { setActiveBoard(n.id); onClose(); }} />
+          </ReactFlowProvider>
+        </div> : <div className="flex-1 overflow-y-auto p-5 space-y-6">
           {/* ボードカード一覧 */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {project.boards.map((b) => {
+            {boards.map((b) => {
               const theme = ACCENT_COLORS[b.color] ?? ACCENT_COLORS.indigo;
               const cards = b.nodes.filter((n) => n.data.kind !== 'lane');
               const endings = cards.filter((n) => n.data.kind === 'ending');
@@ -200,7 +218,7 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

@@ -172,3 +172,10 @@
   --color-slate-800: #e7e2d4;
   --color-slate-700: #d6d0c0;
 }
+
+.react-flow__node.rw-path-dim { opacity: 0.25; }
+.react-flow__node.rw-path { outline: 3px solid #38bdf8; outline-offset: 5px; border-radius: 12px; }
+
+.rw-lod { display: none; }
+[data-lod] [data-card]:not([data-editing]) .rw-lod { display: flex; }
+[data-lod] [data-card]:not([data-editing]) .rw-detail { visibility: hidden; }

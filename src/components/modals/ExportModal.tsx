@@ -15,6 +15,7 @@ import { UI_THEMES } from '../../utils/colors';
 import {
   downloadTextFile,
   exportBoardAsImage,
+  getImageLayout,
   generateProjectMarkdown,
 } from '../../utils/exporters';
 import { parseMermaidFlowchart } from '../../utils/mermaidImport';
@@ -53,6 +54,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [spoilerSafe, setSpoilerSafe] = useState(true);
   const [includeMermaid, setIncludeMermaid] = useState(true);
   const [copied, setCopied] = useState(false);
+  const imageNodes = useMemo(() => applySpoilers(board).nodes, [board]);
+  const shrunk = useMemo(() => imageNodes.length > 0 && getImageLayout(imageNodes).shrunk, [imageNodes]);
   const [exportingImg, setExportingImg] = useState<'png' | 'svg' | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
   const [mermaidInput, setMermaidInput] = useState('');
@@ -100,7 +103,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     try {
       await exportBoardAsImage(
         canvasWrapperRef.current,
-        applySpoilers(board).nodes,
+        imageNodes,
         `${safeFilename(project.name)}_${safeFilename(board.name)}`,
         format,
         UI_THEMES[uiTheme].canvasBgHex
@@ -146,6 +149,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <p className="text-[11px] text-slate-400">
                 現在開いている「{board.name}」のフロー全体を自動余白計算して画像出力します。
               </p>
+              {shrunk && (
+                <p className="text-xs">全体を収めるため文字が小さくなります（拡大閲覧にはSVGがおすすめです）</p>
+              )}
               {imgError && (
                 <div className="text-[11px] text-rose-400">{imgError}</div>
               )}

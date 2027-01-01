@@ -1,3 +1,6 @@
+import type { Viewport } from '@xyflow/react';
+import { alignNodes, type AlignMode } from '../utils/align';
+import { cloneSubgraph, pickSubgraph, type Clip } from '../utils/clipboard';
 import { getHiddenNodeIds, setFlags } from '../utils/spoiler';
 import { normalizeProject } from '../utils/normalizeProject';
 import { create } from 'zustand';
@@ -36,11 +39,30 @@ const STORAGE_KEY = 'routeweaver_projects_v1';
 const ACTIVE_PROJECT_KEY = 'routeweaver_active_project_id_v1';
 const UI_THEME_KEY = 'routeweaver_ui_theme_v1';
 
+export const viewportSource: { get?: () => Viewport } = {};
+const PREFS_KEY = 'routeweaver_ui_prefs_v1';
+type UiPrefs = { showLeft: boolean; showRight: boolean; lod: boolean; closedSections: string[] };
+
+function loadPrefs(): UiPrefs {
+  const ui: UiPrefs = { showLeft: true, showRight: true, lod: true, closedSections: [] };
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
+    for (const key of ['showLeft', 'showRight', 'lod'] as const) {
+      if (typeof saved?.[key] === 'boolean') ui[key] = saved[key];
+    }
+    if (Array.isArray(saved?.closedSections) && saved.closedSections.every((v: unknown) => typeof v === 'string'))
+      ui.closedSections = saved.closedSections;
+  } catch { /* 初期値を使う */ }
+  return ui;
+}
+
 interface BoardSnapshot {
   boardId: string;
   nodes: AppFlowNode[];
   edges: AppFlowEdge[];
 }
+
+type HistoryEntry = BoardSnapshot | { boardId: string; deleted: FlowBoard; index: number };
 
 interface StoredState {
   projects: FlowProject[];
@@ -78,19 +100,48 @@ function loadInitialState(): StoredState {
   return { projects: [sample], activeProjectId: sample.id, uiTheme };
 }
 
+let pending: Pick<StoredState, 'projects' | 'activeProjectId'> | null = null;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
 function persistProjects(projects: FlowProject[], activeProjectId: string) {
+  pending = { projects, activeProjectId };
+  timer ??= setTimeout(flushSave, 400);
+}
+
+export function flushSave() {
+  clearTimeout(timer);
+  timer = undefined;
+  if (!pending) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
-    localStorage.setItem(ACTIVE_PROJECT_KEY, activeProjectId);
-  } catch (e) {
-    console.warn('Failed to save projects to localStorage:', e);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(pending.projects));
+    localStorage.setItem(ACTIVE_PROJECT_KEY, pending.activeProjectId);
+    pending = null;
+  } catch {
+    useFlowStore.setState({ saveFailed: true });
+    return;
   }
+  useFlowStore.setState({ saveFailed: false });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', flushSave);
+  window.addEventListener('pagehide', flushSave);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flushSave();
+  });
 }
 
 export interface FlowStoreState {
   projects: FlowProject[];
   activeProjectId: string;
   uiTheme: UiThemeMode;
+
+  saveFailed: boolean;
+  traceMode: 'direct' | 'all';
+  editingEdgeId: string | null;
+  titleEditNodeId: string | null;
+  reverseEdge: (id: string) => void;
+  insertNodeOnEdge: (id: string) => void;
 
   // UI Selection, Easy Connect Mode & Navigation
   selectedNodeId: string | null;
@@ -101,11 +152,23 @@ export interface FlowStoreState {
   connectSourceNodeId: string | null;
   laneLinkTargetLaneId: string | null;
   pendingFocusNodeId: string | null;
-  boardHistory: string[];
+  boardHistory: { boardId: string; viewport?: Viewport }[];
+  pendingViewport: Viewport | null;
+  ui: UiPrefs;
+  setUi: (patch: Partial<UiPrefs>) => void;
+  showHelp: boolean;
+  toasts: { id: string; message: string }[];
+  notify: (message: string) => void;
+  dismissToast: (id: string) => void;
+  clipboard: Clip | null;
+  copyNodes: (ids: string[]) => void;
+  pasteClipboard: (center: { x: number; y: number }) => void;
+  alignSelected: (ids: string[], mode: AlignMode) => void;
+  wrapInLane: (ids: string[]) => void;
 
-  // Undo / Redo Stacks (現在のボード単位)
-  past: BoardSnapshot[];
-  future: BoardSnapshot[];
+  // Undo / Redo Stacks
+  past: HistoryEntry[];
+  future: HistoryEntry[];
 
   // Search & Filter
   searchQuery: string;
@@ -290,7 +353,133 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     }));
   };
 
+  const clearSelection = {
+    selectedNodeId: null, selectedEdgeId: null, editingEdgeId: null, titleEditNodeId: null,
+  };
+  const clearModes = {
+    ...clearSelection, connectMode: false, connectSourceNodeId: null,
+    laneLinkTargetLaneId: null, pendingFocusNodeId: null, pendingViewport: null,
+  };
+
+  const removeBoard = (id: string) => {
+    updateActiveProject(p => {
+      const boards = p.boards.filter(b => b.id !== id);
+      return { ...p, boards, activeBoardId: p.activeBoardId === id ? boards[0].id : p.activeBoardId };
+    });
+    set(state => ({ ...clearModes, boardHistory: state.boardHistory.filter(b => b.boardId !== id) }));
+  };
+
+  const snapshot = ({ id, nodes, edges }: FlowBoard): BoardSnapshot => ({
+    boardId: id, nodes: JSON.parse(JSON.stringify(nodes)), edges: JSON.parse(JSON.stringify(edges)),
+  });
+
+  const applyHistory = (redo: boolean) => {
+    lastKey = undefined;
+    const { past, future } = get();
+    const board = get().getActiveBoard();
+    const stack = redo ? future : [...past].reverse();
+    const entry = stack.find(e => 'deleted' in e || e.boardId === board.id);
+    if (!entry) return;
+    let inverse: HistoryEntry;
+    if ('deleted' in entry) {
+      inverse = entry;
+      if (redo) {
+        removeBoard(entry.boardId);
+      } else {
+        updateActiveProject(p => {
+          const boards = [...p.boards];
+          boards.splice(entry.index, 0, {
+            ...entry.deleted,
+            nodes: entry.deleted.nodes.map(n => ({ ...n, selected: false })),
+            edges: entry.deleted.edges.map(e => ({ ...e, selected: false })),
+          });
+          return { ...p, boards, activeBoardId: entry.boardId };
+        });
+        set(clearModes);
+      }
+    } else {
+      inverse = snapshot(board);
+      updateActiveBoard(b => ({ ...b, nodes: entry.nodes, edges: entry.edges }));
+    }
+    set({
+      ...clearSelection,
+      past: redo ? [...past.slice(-99), inverse] : past.filter(e => e !== entry),
+      future: redo ? future.filter(e => e !== entry) : [inverse, ...future],
+    });
+  };
+
   return {
+    saveFailed: false,
+    ui: loadPrefs(),
+    setUi: patch => {
+      const ui = { ...get().ui, ...patch };
+      set({ ui });
+      try { localStorage.setItem(PREFS_KEY, JSON.stringify(ui)); } catch { /* 保存できなくても表示には反映 */ }
+    },
+    showHelp: false,
+    toasts: [],
+    notify: message => {
+      const id = crypto.randomUUID();
+      set(s => ({ toasts: [...s.toasts, { id, message }] }));
+      setTimeout(() => get().dismissToast(id), 3500);
+    },
+    dismissToast: id => set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })),
+    clipboard: null,
+    copyNodes: ids => {
+      const clipboard = pickSubgraph(get().getActiveBoard(), ids);
+      if (!clipboard.nodes.length) return;
+      set({ clipboard });
+      get().notify(clipboard.nodes.length + '件をコピーしました');
+    },
+    pasteClipboard: center => {
+      const { clipboard } = get();
+      if (!clipboard) return;
+      const { nodes, edges } = cloneSubgraph(clipboard, center, get().getActiveBoard().nodes);
+      for (const n of nodes) n.selected = true;
+      for (const e of edges) e.selected = false;
+      get().pushSnapshot();
+      updateActiveBoard(b => ({
+        ...b,
+        nodes: syncLinkedLanes([
+          ...nodes.filter(n => n.data.kind === 'lane'),
+          ...b.nodes.map(n => n.selected ? { ...n, selected: false } : n),
+          ...nodes.filter(n => n.data.kind !== 'lane'),
+        ]),
+        edges: [...b.edges.map(e => e.selected ? { ...e, selected: false } : e), ...edges],
+      }));
+      set({ ...clearSelection, selectedNodeId: nodes.length === 1 ? nodes[0].id : null });
+      get().notify(nodes.length + '件を貼り付けました');
+    },
+    alignSelected: (ids, mode) => {
+      const board = get().getActiveBoard();
+      const nodes = alignNodes(board.nodes, ids, mode);
+      if (nodes === board.nodes) return;
+      get().pushSnapshot();
+      updateActiveBoard(b => ({ ...b, nodes: syncLinkedLanes(nodes) }));
+      get().notify('カードを整列しました');
+    },
+    wrapInLane: ids => {
+      const board = get().getActiveBoard();
+      const cards = board.nodes.filter(n => n.data.kind !== 'lane' && ids.includes(n.id));
+      if (!cards.length) return;
+      const lane: AppFlowNode = {
+        id: 'node_' + crypto.randomUUID(), type: 'laneNode', zIndex: -10, selected: true,
+        position: { x: 0, y: 0 },
+        data: { kind: 'lane', title: '新規レーン（時間・ルート枠）', color: NODE_KIND_META.lane.defaultColor,
+          location: '', timeLabel: '', seasonOrPhase: '', routeTag: '', summary: '', customValues: {},
+          laneLinkedNodeIds: cards.map(n => n.id), laneAutoFit: true },
+      };
+      get().pushSnapshot();
+      updateActiveBoard(b => ({ ...b,
+        nodes: syncLinkedLanes([lane, ...b.nodes.map(n => n.selected ? { ...n, selected: false } : n)]),
+        edges: b.edges.map(e => e.selected ? { ...e, selected: false } : e),
+      }));
+      set({ ...clearSelection, selectedNodeId: lane.id });
+      get().notify('選択したカードを枠で囲みました');
+    },
+    traceMode: 'direct',
+    editingEdgeId: null,
+    titleEditNodeId: null,
     projects: initial.projects,
     activeProjectId: initial.activeProjectId,
     uiTheme: initial.uiTheme,
@@ -302,7 +491,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     connectSourceNodeId: null,
     laneLinkTargetLaneId: null,
     pendingFocusNodeId: null,
-    boardHistory: [],
+    pendingViewport: null, boardHistory: [],
     past: [],
     future: [],
     searchQuery: '',
@@ -345,7 +534,9 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           connectSourceNodeId: null,
           laneLinkTargetLaneId: null,
           pendingFocusNodeId: null,
-          boardHistory: [],
+          editingEdgeId: null,
+          titleEditNodeId: null,
+          pendingViewport: null, boardHistory: [],
           past: [],
           future: [],
           searchQuery: '',
@@ -368,7 +559,9 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           connectMode: false,
           connectSourceNodeId: null,
           laneLinkTargetLaneId: null,
-          boardHistory: [],
+          editingEdgeId: null,
+          titleEditNodeId: null,
+          pendingViewport: null, boardHistory: [],
           past: [],
           future: [],
         };
@@ -389,7 +582,9 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           connectMode: false,
           connectSourceNodeId: null,
           laneLinkTargetLaneId: null,
-          boardHistory: [],
+          editingEdgeId: null,
+          titleEditNodeId: null,
+          pendingViewport: null, boardHistory: [],
           past: [],
           future: [],
         };
@@ -411,7 +606,9 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           connectMode: false,
           connectSourceNodeId: null,
           laneLinkTargetLaneId: null,
-          boardHistory: [],
+          editingEdgeId: null,
+          titleEditNodeId: null,
+          pendingViewport: null, boardHistory: [],
           past: [],
           future: [],
         };
@@ -439,7 +636,9 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           connectMode: false,
           connectSourceNodeId: null,
           laneLinkTargetLaneId: null,
-          boardHistory: [],
+          editingEdgeId: null,
+          titleEditNodeId: null,
+          pendingViewport: null, boardHistory: [],
           past: [],
           future: [],
         };
@@ -506,22 +705,24 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         connectMode: false,
         connectSourceNodeId: null,
         laneLinkTargetLaneId: null,
+        pendingViewport: null,
         pendingFocusNodeId: focusNodeId ?? null,
         boardHistory:
           recordHistory && prevBoardId !== boardId
-            ? [...state.boardHistory.slice(-15), prevBoardId]
+            ? [...state.boardHistory.slice(-15), { boardId: prevBoardId, viewport: viewportSource.get?.() }]
             : state.boardHistory,
-        past: prevBoardId === boardId ? state.past : [],
-        future: prevBoardId === boardId ? state.future : [],
+        editingEdgeId: null,
+        titleEditNodeId: null,
       }));
     },
 
     goBackBoard: () => {
       const { boardHistory } = get();
       if (boardHistory.length === 0) return;
-      const prevBoardId = boardHistory[boardHistory.length - 1];
+      const previous = boardHistory[boardHistory.length - 1];
       set({ boardHistory: boardHistory.slice(0, -1) });
-      get().setActiveBoard(prevBoardId, undefined, false);
+      get().setActiveBoard(previous.boardId, undefined, false);
+      set({ pendingViewport: previous.viewport ?? null });
     },
 
     clearPendingFocus: () => set({ pendingFocusNodeId: null }),
@@ -570,8 +771,8 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         selectedEdgeId: null,
         connectSourceNodeId: null,
         laneLinkTargetLaneId: null,
-        past: [],
-        future: [],
+        editingEdgeId: null,
+        titleEditNodeId: null,
       });
       return id;
     },
@@ -626,7 +827,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         boards: [...p.boards, copy],
         activeBoardId: newId,
       }));
-      set({ selectedNodeId: null, selectedEdgeId: null, laneLinkTargetLaneId: null, past: [], future: [] });
+      set(clearModes);
       return newId;
     },
 
@@ -644,21 +845,13 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     deleteBoard: (boardId) => {
       const proj = get().getActiveProject();
       if (proj.boards.length <= 1) return;
-      const remaining = proj.boards.filter((b) => b.id !== boardId);
-      const nextActive =
-        proj.activeBoardId === boardId ? remaining[0].id : proj.activeBoardId;
-      updateActiveProject((p) => ({
-        ...p,
-        boards: remaining,
-        activeBoardId: nextActive,
-      }));
-      set((state) => ({
-        selectedNodeId: null,
-        selectedEdgeId: null,
-        laneLinkTargetLaneId: null,
-        past: [],
+      const index = proj.boards.findIndex(b => b.id === boardId);
+      if (index < 0) return;
+      lastKey = undefined;
+      removeBoard(boardId);
+      set(state => ({
+        past: [...state.past.slice(-99), { boardId, deleted: proj.boards[index], index }],
         future: [],
-        boardHistory: state.boardHistory.filter((id) => id !== boardId),
       }));
     },
 
@@ -929,79 +1122,22 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
 
     pushSnapshot: (coalesceKey) => {
       const now = Date.now();
+      const board = get().getActiveBoard();
+      const last = get().past.at(-1);
       const merge = coalesceKey !== undefined && coalesceKey === lastKey &&
-        now - lastTime < 1000 && get().past.length > 0;
+        now - lastTime < 1000 && last?.boardId === board.id && !('deleted' in last);
       lastKey = coalesceKey;
       lastTime = now;
       if (merge) return;
 
-      const board = get().getActiveBoard();
-      const snap: BoardSnapshot = {
-        boardId: board.id,
-        nodes: JSON.parse(JSON.stringify(board.nodes)),
-        edges: JSON.parse(JSON.stringify(board.edges)),
-      };
-      set((state) => ({
-        past: [...state.past.slice(-29), snap],
-        future: [],
+      set(state => ({
+        past: [...state.past.slice(-99), snapshot(board)],
+        future: state.future.filter(e => !('deleted' in e) && e.boardId !== board.id),
       }));
     },
 
-    undo: () => {
-      lastKey = undefined;
-      const { past, future } = get();
-      const board = get().getActiveBoard();
-      const validPast = past.filter((s) => s.boardId === board.id);
-      if (validPast.length === 0) return;
-
-      const previous = validPast[validPast.length - 1];
-      const currentSnap: BoardSnapshot = {
-        boardId: board.id,
-        nodes: JSON.parse(JSON.stringify(board.nodes)),
-        edges: JSON.parse(JSON.stringify(board.edges)),
-      };
-
-      updateActiveBoard((b) => ({
-        ...b,
-        nodes: previous.nodes,
-        edges: previous.edges,
-      }));
-
-      set({
-        past: validPast.slice(0, -1),
-        future: [currentSnap, ...future.slice(0, 29)],
-        selectedNodeId: null,
-        selectedEdgeId: null,
-      });
-    },
-
-    redo: () => {
-      lastKey = undefined;
-      const { past, future } = get();
-      const board = get().getActiveBoard();
-      const validFuture = future.filter((s) => s.boardId === board.id);
-      if (validFuture.length === 0) return;
-
-      const nextSnap = validFuture[0];
-      const currentSnap: BoardSnapshot = {
-        boardId: board.id,
-        nodes: JSON.parse(JSON.stringify(board.nodes)),
-        edges: JSON.parse(JSON.stringify(board.edges)),
-      };
-
-      updateActiveBoard((b) => ({
-        ...b,
-        nodes: nextSnap.nodes,
-        edges: nextSnap.edges,
-      }));
-
-      set({
-        past: [...past.slice(-29), currentSnap],
-        future: validFuture.slice(1),
-        selectedNodeId: null,
-        selectedEdgeId: null,
-      });
-    },
+    undo: () => applyHistory(false),
+    redo: () => applyHistory(true),
 
     onNodesChange: (changes) => {
       const positionChanges = changes.getByType('position');
@@ -1105,10 +1241,45 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
 
     onReconnect: (oldEdge, newConnection) => {
       if (!newConnection.source || !newConnection.target || newConnection.source === newConnection.target) return;
+      const stored = get().getActiveBoard().edges.find(e => e.id === oldEdge.id);
+      if (!stored) return;
       get().pushSnapshot();
       updateActiveBoard((board) => ({
         ...board,
-        edges: reconnectEdge(oldEdge, newConnection, board.edges, { shouldReplaceId: false }),
+        edges: reconnectEdge(stored, newConnection, board.edges, { shouldReplaceId: false }),
+      }));
+    },
+
+    reverseEdge: (id) => {
+      if (!get().getActiveBoard().edges.some(e => e.id === id)) return;
+      get().pushSnapshot();
+      updateActiveBoard(b => ({
+        ...b,
+        edges: b.edges.map(e => e.id !== id ? e : {
+          ...e, source: e.target, target: e.source,
+          sourceHandle: e.targetHandle, targetHandle: e.sourceHandle,
+        }),
+      }));
+    },
+
+    insertNodeOnEdge: (id) => {
+      const board = get().getActiveBoard();
+      const edge = board.edges.find(e => e.id === id);
+      if (!edge) return;
+      const a = board.nodes.find(n => n.id === edge.source);
+      const b = board.nodes.find(n => n.id === edge.target);
+      if (!a || !b) return;
+      const { location, seasonOrPhase, routeTag, color, minimized } = a.data;
+      const mid = get().addNode('scene', {
+        x: (a.position.x + b.position.x) / 2,
+        y: (a.position.y + b.position.y) / 2,
+      }, { location, seasonOrPhase, routeTag, color, minimized });
+      updateActiveBoard(current => ({
+        ...current,
+        edges: current.edges.flatMap(e => e.id !== id ? [e] : [
+          { ...e, target: mid, targetHandle: undefined, selected: false },
+          { ...e, id: `edge_${mid}`, source: mid, sourceHandle: undefined, label: '', selected: false },
+        ]),
       }));
     },
 
@@ -1504,20 +1675,23 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       }
     },
 
-    autoLayoutActiveBoard: (direction) => {
+    autoLayoutActiveBoard: direction => {
+      const b = get().getActiveBoard();
+      const edges = b.edges.map(({ sourceHandle, targetHandle, ...edge }) => edge);
+      const nodes = syncLinkedLanes(computeAutoLayout(b.nodes, edges, direction));
+      if (JSON.stringify([nodes, edges]) === JSON.stringify([b.nodes, b.edges])) return;
       get().pushSnapshot();
-      updateActiveBoard((b) => {
-        const edges = b.edges.map(({ sourceHandle, targetHandle, ...edge }) => edge);
-        return { ...b, edges, nodes: syncLinkedLanes(computeAutoLayout(b.nodes, edges, direction)) };
-      });
+      updateActiveBoard(board => ({ ...board, nodes, edges }));
+      get().notify('自動整列しました');
     },
 
     resolveOverlapsActiveBoard: () => {
+      const b = get().getActiveBoard();
+      const nodes = syncLinkedLanes(resolveNodeOverlaps(b.nodes, b.edges));
+      if (JSON.stringify(nodes) === JSON.stringify(b.nodes)) return;
       get().pushSnapshot();
-      updateActiveBoard((b) => ({
-        ...b,
-        nodes: syncLinkedLanes(resolveNodeOverlaps(b.nodes, b.edges)),
-      }));
+      updateActiveBoard(board => ({ ...board, nodes }));
+      get().notify('被りを解消しました');
     },
 
     importMermaidToActiveBoard: ({ nodes, edges, mode, direction }) => {
@@ -1545,6 +1719,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           edges: [...b.edges, ...edges],
         };
       });
+      get().notify('Mermaidを読み込みました');
       set({ selectedNodeId: null, selectedEdgeId: null });
     },
   };

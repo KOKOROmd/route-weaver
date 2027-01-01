@@ -50,3 +50,17 @@ export function getNodeDimensions(node: AppFlowNode): { width: number; height: n
     height: Math.max(node.measured?.height ?? 0, estHeight),
   };
 }
+
+export function findFreePosition(
+  center: { x: number; y: number },
+  size: { width: number; height: number },
+  nodes: AppFlowNode[],
+) {
+  let x = center.x - size.width / 2;
+  let y = center.y - size.height / 2;
+  while (nodes.some(n => Math.abs(n.position.x - x) <= 20 && Math.abs(n.position.y - y) <= 20)) {
+    x += 30;
+    y += 30;
+  }
+  return { x, y };
+}
