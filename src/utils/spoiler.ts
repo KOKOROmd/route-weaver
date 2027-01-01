@@ -1,5 +1,5 @@
 import type { AppFlowNode, AppFlowEdge, FlowBoard, FlowNodeData } from '../types/flowchart';
-import { formatSaveInfo } from './saveInfo';
+import { formatLoadInfo, formatSaveInfo } from './saveInfo';
 
 function cardGraph(nodes: AppFlowNode[], edges: AppFlowEdge[]) {
   const next = new Map<string, string[]>();
@@ -102,6 +102,7 @@ export function maskNodeData(data: FlowNodeData): FlowNodeData {
     seasonOrPhase: data.seasonOrPhase ? '???' : '',
     routeTag: data.routeTag ? '???' : '',
     saveNumber: '', saveTiming: formatSaveInfo(data) ? '???' : '',
+    loadNumber: '', loadTiming: formatLoadInfo(data) ? '???' : '',
     customValues: {}, linkedBoardId: undefined, linkedNodeId: undefined,
   };
 }

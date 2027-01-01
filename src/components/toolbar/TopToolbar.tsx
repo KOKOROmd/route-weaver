@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import {
   Save,
+  FolderOpen,
   PanelLeft,
   PanelRight,
   Play,
@@ -110,6 +111,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const setUi = useFlowStore(s => s.setUi);
   const saveFocus = useFlowStore(s => s.saveFocus);
   const toggleSaveFocus = useFlowStore(s => s.toggleSaveFocus);
+  const loadFocus = useFlowStore(s => s.loadFocus);
+  const toggleLoadFocus = useFlowStore(s => s.toggleLoadFocus);
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const setUiTheme = useFlowStore((s) => s.setUiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
@@ -238,6 +241,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           n.data.timeLabel,
           n.data.saveNumber,
           n.data.saveTiming,
+          n.data.loadNumber,
+          n.data.loadTiming,
           n.data.seasonOrPhase,
           n.data.routeTag,
           customStr,
@@ -801,6 +806,19 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <Save className="h-3.5 w-3.5" />
           セーブ強調
+        </button>
+        <button
+          type="button"
+          aria-pressed={loadFocus}
+          onClick={toggleLoadFocus}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            loadFocus ? 'border-sky-600 bg-sky-600 text-white' : isLight
+              ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+          }`}
+        >
+          <FolderOpen className="h-3.5 w-3.5" />
+          ロード強調
         </button>
 
         <button

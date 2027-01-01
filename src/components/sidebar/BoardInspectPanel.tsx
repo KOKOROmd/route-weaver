@@ -67,6 +67,7 @@ export function BoardInspectPanel({ inspect }: { inspect: boolean }) {
           {Object.entries(NODE_KIND_META).filter(([kind]) => kind !== 'lane').map(([kind, meta]) =>
             <option key={kind} value={kind}>{meta.label}</option>)}
           <option value="save">セーブあり</option>
+          <option value="load">ロードあり</option>
         </select>
         {rows()}
       </>}

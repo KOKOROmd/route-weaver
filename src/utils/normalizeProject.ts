@@ -137,6 +137,8 @@ export function normalizeProject(raw: unknown): FlowProject | null {
           ...('laneSubtitle' in d && { laneSubtitle: text(d.laneSubtitle) }),
           ...('saveNumber' in d && { saveNumber: text(d.saveNumber) }),
           ...('saveTiming' in d && { saveTiming: text(d.saveTiming) }),
+          ...('loadNumber' in d && { loadNumber: text(d.loadNumber) }),
+          ...('loadTiming' in d && { loadTiming: text(d.loadTiming) }),
           ...('linkedBoardId' in d && { linkedBoardId: text(d.linkedBoardId) }),
           ...('linkedNodeId' in d && { linkedNodeId: text(d.linkedNodeId) }),
         },

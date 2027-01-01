@@ -1,12 +1,12 @@
 import type { FlowBoard, FlowNodeKind, FlowProject } from '../types/flowchart';
 import { applySpoilers } from './spoiler';
-import { formatSaveInfo } from './saveInfo';
+import { formatLoadInfo, formatSaveInfo } from './saveInfo';
 
-export type OutlineFilter = 'all' | FlowNodeKind | 'save';
+export type OutlineFilter = 'all' | FlowNodeKind | 'save' | 'load';
 
 export function filterOutline(board: FlowBoard, filter: OutlineFilter) {
   return applySpoilers(board).nodes.filter(n => !n.hidden && n.data.kind !== 'lane' &&
-    (filter === 'all' || filter === n.data.kind || (filter === 'save' && formatSaveInfo(n.data))))
+    (filter === 'all' || filter === n.data.kind || (filter === 'save' && formatSaveInfo(n.data)) || (filter === 'load' && formatLoadInfo(n.data))))
     .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
 }
 

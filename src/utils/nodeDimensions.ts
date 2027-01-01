@@ -1,5 +1,5 @@
 import type { AppFlowNode } from '../types/flowchart';
-import { formatSaveInfo } from './saveInfo';
+import { formatLoadInfo, formatSaveInfo } from './saveInfo';
 
 /**
  * ノードの実際の描画サイズ（または内容からの安全な推定サイズ）を取得する。
@@ -15,12 +15,14 @@ export function getNodeDimensions(node: AppFlowNode): { width: number; height: n
   }
 
   const hasSave = formatSaveInfo(data) !== '';
+  const hasLoad = formatLoadInfo(data) !== '';
+  const extraInfoCount = (hasSave ? 1 : 0) + (hasLoad ? 1 : 0);
   if (data.minimized) {
     const mw = node.measured?.width;
     const mh = node.measured?.height;
     return {
       width: mw && mw <= 260 ? mw : 240,
-      height: mh && mh <= (hasSave ? 130 : 110) ? mh : (hasSave ? 88 : 68),
+      height: mh && mh <= 110 + extraInfoCount * 20 ? mh : 68 + extraInfoCount * 20,
     };
   }
 
@@ -28,6 +30,7 @@ export function getNodeDimensions(node: AppFlowNode): { width: number; height: n
   let estHeight = 112; // ヘッダー + タイトル + 下部クイックバー
   estHeight += (data.title.split(/\r\n?|\n/).length - 1) * 19;
   if (hasSave) estHeight += 30;
+  if (hasLoad) estHeight += 30;
   if (data.location || data.timeLabel || data.seasonOrPhase) {
     estHeight += 34;
   }

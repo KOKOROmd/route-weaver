@@ -61,7 +61,7 @@ export function BulkInspector({ nodes, project, panelClass, inputClass, headerBo
   }
 
   function textField(
-    key: 'location' | 'timeLabel' | 'seasonOrPhase' | 'routeTag' | 'saveNumber' | 'saveTiming',
+    key: 'location' | 'timeLabel' | 'seasonOrPhase' | 'routeTag' | 'saveNumber' | 'saveTiming' | 'loadNumber' | 'loadTiming',
     label: string, targets: AppFlowNode[],
   ) {
     if (masked) return null;
@@ -188,6 +188,8 @@ export function BulkInspector({ nodes, project, panelClass, inputClass, headerBo
             {textField('routeTag', 'ルート区分', cards)}
             {textField('saveNumber', 'セーブ番号', cards)}
             {textField('saveTiming', 'セーブタイミング', cards)}
+            {textField('loadNumber', 'ロード番号', cards)}
+            {textField('loadTiming', 'ロードタイミング', cards)}
             <label className="block">表示
               <select className={control} value={String(minimized ?? '')}
                 onChange={e => update(cardIds, { minimized: e.target.value === 'true' })}>

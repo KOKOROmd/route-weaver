@@ -1,15 +1,19 @@
 import type { AppFlowEdge, FlowNodeData } from '../types/flowchart';
 import { maskNodeData } from './spoiler';
-import { formatSaveInfo } from './saveInfo';
+import { formatLoadInfo, formatSaveInfo } from './saveInfo';
 
 type Filters = {
   searchQuery: string;
   filterRouteTag: string;
   filterLocation: string;
   saveFocus: boolean;
+  loadFocus: boolean;
 };
 
-export function cardEmphasis(data: FlowNodeData, { searchQuery, filterRouteTag, filterLocation, saveFocus }: Filters) {
+export function cardEmphasis(
+  data: FlowNodeData,
+  { searchQuery, filterRouteTag, filterLocation, saveFocus, loadFocus }: Filters
+) {
   const view = data.spoilerMasked ? maskNodeData(data) : data;
   const hasActiveFilter =
     searchQuery.trim() !== '' ||
@@ -30,6 +34,8 @@ export function cardEmphasis(data: FlowNodeData, { searchQuery, filterRouteTag, 
       view.timeLabel,
       view.saveNumber,
       view.saveTiming,
+      view.loadNumber,
+      view.loadTiming,
       view.seasonOrPhase,
       view.routeTag,
       customText,
@@ -45,8 +51,13 @@ export function cardEmphasis(data: FlowNodeData, { searchQuery, filterRouteTag, 
     matchesFilter = false;
   }
 
+  const focusActive = saveFocus || loadFocus;
+  const matchesFocus =
+    (saveFocus && Boolean(formatSaveInfo(view))) ||
+    (loadFocus && Boolean(formatLoadInfo(view)));
+
   return {
-    dimmed: (hasActiveFilter && !matchesFilter) || (saveFocus && !formatSaveInfo(view)),
+    dimmed: (hasActiveFilter && !matchesFilter) || (focusActive && !matchesFocus),
     highlighted: hasActiveFilter && matchesFilter,
   };
 }

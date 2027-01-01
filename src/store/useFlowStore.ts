@@ -198,6 +198,8 @@ export interface FlowStoreState {
   selectedEdgeId: string | null;
   saveFocus: boolean;
   toggleSaveFocus: () => void;
+  loadFocus: boolean;
+  toggleLoadFocus: () => void;
   connectMode: boolean;
   connectSourceNodeId: string | null;
   laneLinkTargetLaneId: string | null;
@@ -610,6 +612,8 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     selectedEdgeId: null,
     saveFocus: false,
     toggleSaveFocus: () => set(s => ({ saveFocus: !s.saveFocus })),
+    loadFocus: false,
+    toggleLoadFocus: () => set(s => ({ loadFocus: !s.loadFocus })),
     connectMode: false,
     connectSourceNodeId: null,
     laneLinkTargetLaneId: null,

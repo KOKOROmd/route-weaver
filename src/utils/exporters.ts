@@ -8,7 +8,7 @@ import type {
   FlowProject,
 } from '../types/flowchart';
 import { ACCENT_COLORS, NODE_KIND_META, normalizeHex } from './colors';
-import { formatSaveInfo } from './saveInfo';
+import { formatLoadInfo, formatSaveInfo } from './saveInfo';
 
 function singleLine(text: string): string {
   return text.replace(/\r\n?|\n/g, ' ');
@@ -111,7 +111,13 @@ export function generateBoardMarkdown(
       safeIdMap.set(n.id, safeId);
 
       const info = formatSaveInfo(n.data);
-      const subInfo = [n.data.location, n.data.timeLabel, info ? `セーブ: ${info}` : '']
+      const loadInfo = formatLoadInfo(n.data);
+      const subInfo = [
+        n.data.location,
+        n.data.timeLabel,
+        info ? `セーブ: ${info}` : '',
+        loadInfo ? `ロード: ${loadInfo}` : '',
+      ]
         .filter(Boolean)
         .join(' / ');
       const fullLabel = subInfo
@@ -223,6 +229,11 @@ export function generateBoardMarkdown(
     const saveTiming = n.data.saveTiming?.trim();
     if (saveNumber) lines.push(`- **セーブ番号**: ${saveNumber.replace(/\r\n?|\n/g, ' ')}`);
     if (saveTiming) lines.push(`- **セーブタイミング**: ${saveTiming.replace(/\r\n?|\n/g, ' ')}`);
+
+    const loadNumber = n.data.loadNumber?.trim();
+    const loadTiming = n.data.loadTiming?.trim();
+    if (loadNumber) lines.push(`- **ロード番号**: ${loadNumber.replace(/\r\n?|\n/g, ' ')}`);
+    if (loadTiming) lines.push(`- **ロードタイミング**: ${loadTiming.replace(/\r\n?|\n/g, ' ')}`);
 
     // カスタム項目
     for (const cf of project.customFields) {

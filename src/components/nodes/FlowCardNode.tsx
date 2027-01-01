@@ -5,6 +5,7 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
   Play,
   Save,
+  FolderOpen,
   Clapperboard,
   GitBranch,
   ShieldCheck,
@@ -37,7 +38,7 @@ import {
   normalizeHex,
 } from '../../utils/colors';
 import { useFlowStore } from '../../store/useFlowStore';
-import { formatSaveInfo, saveShortNumber } from '../../utils/saveInfo';
+import { formatLoadInfo, formatSaveInfo, loadShortNumber, saveShortNumber } from '../../utils/saveInfo';
 
 const KIND_ICONS: Record<FlowNodeKind, React.ComponentType<{ className?: string }>> = {
   start: Play,
@@ -60,7 +61,10 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const theme = ACCENT_COLORS[view.color] ?? ACCENT_COLORS.indigo;
   const saveInfo = formatSaveInfo(view);
   const num = saveShortNumber(view.saveNumber);
+  const loadInfo = formatLoadInfo(view);
+  const loadNum = loadShortNumber(view.loadNumber);
   const saveFocus = useFlowStore(s => s.saveFocus);
+  const loadFocus = useFlowStore(s => s.loadFocus);
   const disconnectBetweenNodes = useFlowStore(s => s.disconnectBetweenNodes);
   const kindMeta = NODE_KIND_META[view.kind] ?? NODE_KIND_META.scene;
   const Icon = KIND_ICONS[view.kind] ?? Clapperboard;
@@ -142,7 +146,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
     return val !== undefined && val !== '' && val !== false;
   });
 
-  const { dimmed, highlighted } = cardEmphasis(data, { searchQuery, filterRouteTag, filterLocation, saveFocus });
+  const { dimmed, highlighted } = cardEmphasis(data, { searchQuery, filterRouteTag, filterLocation, saveFocus, loadFocus });
   const editRequested = useFlowStore(s => s.titleEditNodeId === id);
   useEffect(() => {
     if (!editRequested) return;
@@ -234,12 +238,26 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
     ? '!h-3.5 !w-3.5 !border-2 !border-white !bg-indigo-500 shadow transition-transform hover:scale-135'
     : '!h-3.5 !w-3.5 !border-2 !border-slate-900 !bg-indigo-400 shadow transition-transform hover:scale-135';
 
+  const hasEmphasisOutline = Boolean(saveInfo || loadInfo);
+  const useLoadOutline = Boolean(loadInfo) && (!saveInfo || (loadFocus && !saveFocus));
+  const emphasisOutlineClass = hasEmphasisOutline
+    ? `outline-double outline-4 outline-offset-3 ${
+        useLoadOutline
+          ? isLight
+            ? 'outline-sky-600'
+            : 'outline-sky-400'
+          : isLight
+          ? 'outline-rose-600'
+          : 'outline-rose-400'
+      }`
+    : '';
+
   return (
     <div
       data-card=""
       data-editing={isEditingTitle ? '' : undefined}
       style={cardInlineStyle}
-      className={`group relative ${saveInfo ? `outline-double outline-4 outline-offset-3 ${isLight ? 'outline-rose-600' : 'outline-rose-400'}` : ''} ${
+      className={`group relative ${emphasisOutlineClass} ${
         isMinimized ? 'w-[235px]' : 'w-[292px]'
       } ${shapeRadiusClass} ${borderStyleClass} transition-all duration-150 ${cardBg} ${cardBorder} ${
         isLaneLinkMode && isLinkedToTargetLane
@@ -261,17 +279,36 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           : 'shadow-lg shadow-black/40 hover:border-slate-400/70'
       } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
     >
-      {saveInfo && (
+      {(saveInfo || loadInfo) && (
         <>
           {!(connectMode && connectSourceNodeId) && (
-            <span className="pointer-events-none absolute -top-4 right-2 z-10 max-w-[120px] truncate rounded border border-white bg-rose-600 px-1.5 text-xs font-black text-white">
-              {num ? `SAVE ${num}` : 'SAVE'}
-            </span>
+            <div className="pointer-events-none absolute -top-4 right-2 z-10 flex items-center gap-1">
+              {saveInfo && (
+                <span className="max-w-[120px] truncate rounded border border-white bg-rose-600 px-1.5 text-xs font-black text-white">
+                  {num ? `SAVE ${num}` : 'SAVE'}
+                </span>
+              )}
+              {loadInfo && (
+                <span className="max-w-[120px] truncate rounded border border-white bg-sky-600 px-1.5 text-xs font-black text-white">
+                  {loadNum ? `LOAD ${loadNum}` : 'LOAD'}
+                </span>
+              )}
+            </div>
           )}
-          <span className="pointer-events-none absolute right-full mr-2 -top-1 flex w-[26px] flex-col items-center rounded-full bg-rose-600 py-1 text-white">
-            <Save className="h-3.5 w-3.5" />
-            <span className="max-w-full truncate text-[8.5px] font-bold">{num || 'SAVE'}</span>
-          </span>
+          <div className="pointer-events-none absolute right-full mr-2 -top-1 flex flex-col gap-1">
+            {saveInfo && (
+              <span className="flex w-[26px] flex-col items-center rounded-full bg-rose-600 py-1 text-white">
+                <Save className="h-3.5 w-3.5" />
+                <span className="max-w-full truncate text-[8.5px] font-bold">{num || 'SAVE'}</span>
+              </span>
+            )}
+            {loadInfo && (
+              <span className="flex w-[26px] flex-col items-center rounded-full bg-sky-600 py-1 text-white">
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span className="max-w-full truncate text-[8.5px] font-bold">{loadNum || 'LOAD'}</span>
+              </span>
+            )}
+          </div>
         </>
       )}
       <div className="rw-lod pointer-events-none absolute inset-0 items-center gap-2 overflow-hidden rounded-[inherit] border-l-8 px-3"
@@ -529,6 +566,15 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               <span className="min-w-0 truncate">セーブ: {saveInfo}</span>
             </div>
           )}
+          {loadInfo && (
+            <div
+              className={`flex items-center gap-1 text-[10px] ${isLight ? 'text-sky-900' : 'text-sky-300'}`}
+              title={`ロード: ${loadInfo}`}
+            >
+              <FolderOpen className="h-2.5 w-2.5 shrink-0" />
+              <span className="min-w-0 truncate">ロード: {loadInfo}</span>
+            </div>
+          )}
         </div>
       ) : (
         /* ===== 通常表示モード ===== */
@@ -609,6 +655,19 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
             >
               <Save className="h-3 w-3 shrink-0" />
               <span className="min-w-0 truncate">セーブ: {saveInfo}</span>
+            </div>
+          )}
+          {loadInfo && (
+            <div
+              className={`flex items-center gap-1 px-3 py-1 text-[11px] border-b ${
+                isLight
+                  ? 'bg-white/70 text-sky-900 border-black/10'
+                  : 'bg-slate-950/60 text-sky-200 border-slate-800/90'
+              }`}
+              title={`ロード: ${loadInfo}`}
+            >
+              <FolderOpen className="h-3 w-3 shrink-0" />
+              <span className="min-w-0 truncate">ロード: {loadInfo}</span>
             </div>
           )}
 

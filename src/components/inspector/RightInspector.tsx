@@ -1181,6 +1181,52 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </div>
             </div>
           )}
+
+          {!isLane && (
+            <div className={`rounded-xl border p-3 space-y-2.5 ${subBoxClass}`}>
+              <div className={`text-[11px] font-bold ${isLight ? 'text-sky-900' : 'text-sky-300'}`}>
+                ロード
+              </div>
+              <label className={`block text-[11px] font-medium ${labelTextClass}`}>
+                ロード番号 / スロット
+                <input
+                  type="text"
+                  value={data.loadNumber ?? ''}
+                  onChange={(e) => updateNodeData(selectedNode.id, { loadNumber: e.target.value })}
+                  placeholder="例: Save 1 / No.02"
+                  className={`mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                />
+              </label>
+              <div>
+                <label className={`block text-[11px] font-medium ${labelTextClass}`}>
+                  ロードのタイミング
+                  <input
+                    type="text"
+                    value={data.loadTiming ?? ''}
+                    onChange={(e) => updateNodeData(selectedNode.id, { loadTiming: e.target.value })}
+                    placeholder="例: 別ルート回収時 / エンディング後"
+                    className={`mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                  />
+                </label>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {['別ルート回収時', 'エンディング後', 'バッドエンド後', '選択肢回収時'].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => updateNodeData(selectedNode.id, { loadTiming: chip })}
+                      className={`rounded px-1.5 py-0.5 text-[10px] transition ${
+                        isLight
+                          ? 'bg-white border border-slate-200 text-slate-700 hover:bg-sky-100'
+                          : 'bg-slate-800/90 text-slate-300 hover:bg-sky-600/40 hover:text-sky-100'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
           </Section>
 
           {/* 概要・メモ */}

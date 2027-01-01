@@ -67,6 +67,8 @@ export interface FlowNodeData extends Record<string, unknown> {
   location: string;
   saveNumber?: string;
   saveTiming?: string;
+  loadNumber?: string;
+  loadTiming?: string;
   timeLabel: string;         // 例: "Turn 1", "春・1日目 朝", "第1話 冒頭", "14:00"
   seasonOrPhase: string;     // 例: "春", "探索フェーズ", "第1章", "昼" など補助時間軸
   routeTag: string;          // 例: "共通", "聖女ルート", "勇者ルート" などノード単位のルートタグ

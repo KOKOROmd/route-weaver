@@ -93,6 +93,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
   const filterRouteTag = useFlowStore(s => s.filterRouteTag);
   const filterLocation = useFlowStore(s => s.filterLocation);
   const saveFocus = useFlowStore(s => s.saveFocus);
+  const loadFocus = useFlowStore(s => s.loadFocus);
   const selected = useMemo(() => board.nodes.filter(n => n.selected && !n.hidden && !hidden.has(n.id)), [board.nodes, hidden]);
   const card = selected.length === 1 && selected[0].data.kind !== 'lane' && !board.edges.some(e => e.selected)
     ? selected[0] : null;
@@ -101,9 +102,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
     return getPath(board.edges.filter(e => !e.hidden && !hidden.has(e.source) && !hidden.has(e.target)), card.id, traceMode);
   }, [card, connectMode, laneLinkTargetLaneId, exporting, board.edges, hidden, traceMode]);
   const dimmed = useMemo(() => {
-    const filters = { searchQuery, filterRouteTag, filterLocation, saveFocus };
+    const filters = { searchQuery, filterRouteTag, filterLocation, saveFocus, loadFocus };
     return new Set(board.nodes.filter(n => n.data.kind !== 'lane' && isCardDimmed(n.data, filters)).map(n => n.id));
-  }, [board.nodes, searchQuery, filterRouteTag, filterLocation, saveFocus]);
+  }, [board.nodes, searchQuery, filterRouteTag, filterLocation, saveFocus, loadFocus]);
   const viewNodes = useMemo(() => board.nodes.map(n => {
     if (hidden.has(n.id)) return { ...n, hidden: true };
     if (!path || n.data.kind === 'lane' || n.id === card?.id) return n;
