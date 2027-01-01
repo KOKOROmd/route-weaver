@@ -302,6 +302,7 @@ export interface FlowStoreState {
   selectAllVisible: () => void;
   clearAllSelection: () => void;
   setSelection: (nodeIds: string[], edgeIds?: string[]) => void;
+  syncBoxSelectionEdges: () => void;
   setConnectMode: (enabled: boolean) => void;
   startConnectFromNode: (nodeId: string) => void;
   handleConnectClickOnNode: (targetNodeId: string) => void;
@@ -1089,6 +1090,35 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         selectedNodeId: nodeSet.size === 1 && edgeSet.size === 0 ? [...nodeSet][0] : null,
         selectedEdgeId: edgeSet.size === 1 && nodeSet.size === 0 ? [...edgeSet][0] : null,
       });
+    },
+
+    // @xyflow/system の connectionLookup は同じ (source, sourceHandle, target, targetHandle) の
+    // 並列エッジを1本に上書きするため、範囲選択時は全可視エッジから接続エッジを再同期する
+    syncBoxSelectionEdges: () => {
+      const board = get().getActiveBoard();
+      const hidden = getHiddenNodeIds(board.nodes, board.edges);
+      const selectedNodeIds = new Set(
+        board.nodes
+          .filter((n) => n.selected && !n.hidden && !hidden.has(n.id))
+          .map((n) => n.id)
+      );
+      const shouldSelect = (e: AppFlowEdge) =>
+        !e.hidden &&
+        e.selectable !== false &&
+        !hidden.has(e.source) &&
+        !hidden.has(e.target) &&
+        (selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target));
+
+      const needsUpdate = board.edges.some((e) => Boolean(e.selected) !== shouldSelect(e));
+      if (!needsUpdate) return;
+
+      updateActiveBoard((b) => ({
+        ...b,
+        edges: b.edges.map((e) => {
+          const next = shouldSelect(e);
+          return Boolean(e.selected) === next ? e : { ...e, selected: next };
+        }),
+      }));
     },
 
     setConnectMode: (enabled) =>

@@ -89,6 +89,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
   const setSelectionMode = useFlowStore((s) => s.setSelectionMode);
   const selectAllVisible = useFlowStore((s) => s.selectAllVisible);
   const clearAllSelection = useFlowStore((s) => s.clearAllSelection);
+  const syncBoxSelectionEdges = useFlowStore((s) => s.syncBoxSelectionEdges);
+  const isBoxSelectingRef = useRef(false);
   const showRight = useFlowStore((s) => s.ui.showRight);
   const setUi = useFlowStore((s) => s.setUi);
 
@@ -460,6 +462,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         selectionOnDrag={isBoxSelectActive}
         selectionMode={SelectionMode.Partial}
         panOnDrag={isBoxSelectActive ? [1, 2] : true}
+        onSelectionStart={() => {
+          isBoxSelectingRef.current = true;
+        }}
+        onSelectionEnd={() => {
+          syncBoxSelectionEdges();
+          isBoxSelectingRef.current = false;
+        }}
         onSelectionChange={({ nodes: selNodes, edges: selEdges }) => {
           if (selNodes.length === 1 && selEdges.length === 0) {
             if (selectedNodeId !== selNodes[0].id || selectedEdgeId !== null) {
@@ -479,8 +488,18 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         edges={styledEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
+        onNodesChange={(changes) => {
+          onNodesChange(changes);
+          if (isBoxSelectingRef.current) {
+            syncBoxSelectionEdges();
+          }
+        }}
+        onEdgesChange={(changes) => {
+          onEdgesChange(changes);
+          if (isBoxSelectingRef.current) {
+            syncBoxSelectionEdges();
+          }
+        }}
         onConnect={onConnect}
         onReconnect={onReconnect}
         edgesReconnectable
