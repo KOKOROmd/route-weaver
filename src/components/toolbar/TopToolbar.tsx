@@ -1,4 +1,4 @@
-import { applySpoilers, getHiddenNodeIds } from '../../utils/spoiler';
+import { applySpoilers, getHiddenNodeIds, spoilExceptStart } from '../../utils/spoiler';
 import React, { useMemo, useState } from 'react';
 import {
   Save,
@@ -130,6 +130,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     [board.nodes]
   );
   const setSpoiler = useFlowStore(s => s.setSpoiler);
+  const applySpoilerChange = useFlowStore(s => s.applySpoilerChange);
+  const hasStart = cardNodes.some(n => n.data.kind === 'start');
   const hidden = useMemo(() => getHiddenNodeIds(board.nodes, board.edges), [board.nodes, board.edges]);
   const maskedCount = cardNodes.filter(n => n.data.spoilerMasked).length;
   const hasSpoilers = maskedCount > 0 || cardNodes.some(n => n.data.branchCollapsed);
@@ -629,6 +631,23 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </select>
         )}
 
+        {cardNodes.length > 0 && (
+          <div className="flex items-center gap-1 whitespace-nowrap text-xs">
+            開始以外：
+            {[
+              { label: '非表示', fold: true, mask: false, title: '開始より先を隠します（開始につながらないカードは伏せ字）' },
+              { label: '伏せ字', fold: false, mask: true },
+              { label: '両方', fold: true, mask: true },
+            ].map(({ label, fold, mask, title }) => (
+              <button key={label} type="button" disabled={fold && !hasStart}
+                title={fold && !hasStart ? '開始ノードがありません' : title}
+                onClick={() => applySpoilerChange((nodes, edges) => spoilExceptStart(nodes, edges, { fold, mask }))}
+                className={`rounded-lg border px-2 py-1 disabled:opacity-50 ${isLight ? 'border-indigo-300 text-indigo-800' : 'border-indigo-500 text-indigo-200'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {hasSpoilers && (
           <button type="button"
             onClick={() => setSpoiler(cardNodes.map(n => n.id), { branchCollapsed: false, spoilerMasked: false })}

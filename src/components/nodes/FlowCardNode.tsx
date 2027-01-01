@@ -1,4 +1,4 @@
-import { applySpoilers, countHiddenAfter, getHiddenNodeIds, maskNodeData } from '../../utils/spoiler';
+import { applySpoilers, countHiddenAfter, expandAll, expandOneStep, getHiddenNodeIds, maskNodeData } from '../../utils/spoiler';
 import React, { memo, useMemo, useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
@@ -43,6 +43,7 @@ const KIND_ICONS: Record<FlowNodeKind, React.ComponentType<{ className?: string 
 export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) => {
   const view = data.spoilerMasked ? maskNodeData(data) : data;
   const setSpoiler = useFlowStore(s => s.setSpoiler);
+  const applySpoilerChange = useFlowStore(s => s.applySpoilerChange);
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
   const theme = ACCENT_COLORS[view.color] ?? ACCENT_COLORS.indigo;
@@ -72,7 +73,9 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const startConnectFromNode = useFlowStore((s) => s.startConnectFromNode);
 
   const addConnectedChild = useFlowStore((s) => s.addConnectedChild);
-  const addBranchPair = useFlowStore((s) => s.addBranchPair);
+  const addBranches = useFlowStore((s) => s.addBranches);
+  const [branchCount, setBranchCount] = useState('2');
+  const addChoices = () => addBranches(id, 'down', Number(branchCount));
   const setActiveBoard = useFlowStore((s) => s.setActiveBoard);
   const updateNodeData = useFlowStore((s) => s.updateNodeData);
   const toggleNodeMinimized = useFlowStore((s) => s.toggleNodeMinimized);
@@ -603,7 +606,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           {/* ワンクリック派生ノード追加クイックバー（選択時またはホバー時） */}
           {!view.branchCollapsed && !view.spoilerMasked && (
           <div
-            className={`nodrag flex items-center justify-end gap-1 border-t px-2 py-1 rounded-b-xl transition-opacity ${
+            className={`nodrag flex items-center justify-end gap-1 whitespace-nowrap border-t px-2 py-1 rounded-b-xl transition-opacity focus-within:opacity-100 ${
               isLight
                 ? 'border-black/10 bg-white/55'
                 : 'border-slate-800/80 bg-slate-950/50'
@@ -644,13 +647,32 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               <ArrowRight className="h-3 w-3" />
               右へ
             </button>
+            <input
+              type="number"
+              min={2}
+              max={12}
+              aria-label="分岐数"
+              value={branchCount}
+              onChange={(e) => setBranchCount(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  addChoices();
+                }
+              }}
+              className={`nodrag w-11 shrink-0 rounded border px-1 text-[11px] leading-5 ${
+                isLight ? 'border-slate-400 bg-white text-slate-900' : 'border-slate-500 bg-slate-800 text-white'
+              }`}
+            />
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                addBranchPair(id, 'down');
+                addChoices();
               }}
-              title="2分岐（選択肢A/B）をまとめて追加"
+              title="指定した数の分岐をまとめて追加（2〜12）"
               className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] transition ${
                 isLight
                   ? 'bg-amber-100 text-amber-900 hover:bg-amber-700 hover:text-white'
@@ -658,17 +680,22 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               }`}
             >
               <Split className="h-3 w-3" />
-              2分岐
+              分岐
             </button>
           </div>
           )}
         </>
       )}
       {view.branchCollapsed && (
-        <button type="button" onClick={toggleBranch}
-          className={`nodrag absolute -bottom-3 left-2 z-10 rounded-full border px-2 py-0.5 text-[10px] font-bold shadow ${cardBorder} ${badgeText} ${isLight ? 'bg-white' : 'bg-slate-900'}`}>
-          以降を非表示（+{hiddenCount}件）展開
-        </button>
+        <div className={`absolute -bottom-3 left-2 z-10 flex items-center gap-2 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold shadow ${cardBorder} ${badgeText} ${isLight ? 'bg-white' : 'bg-slate-900'}`}>
+          +{hiddenCount}件
+          {([['1段展開', expandOneStep], ['全展開', expandAll]] as const).map(([label, expand]) => (
+            <button key={label} type="button" className="nodrag hover:underline" onClick={e => {
+              e.stopPropagation();
+              applySpoilerChange((nodes, edges) => expand(nodes, edges, id));
+            }}>{label}</button>
+          ))}
+        </div>
       )}
     </div>
   );

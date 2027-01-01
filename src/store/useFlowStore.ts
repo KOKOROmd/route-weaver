@@ -1,4 +1,4 @@
-import { getHiddenNodeIds } from '../utils/spoiler';
+import { getHiddenNodeIds, setFlags } from '../utils/spoiler';
 import { normalizeProject } from '../utils/normalizeProject';
 import { create } from 'zustand';
 import {
@@ -205,6 +205,7 @@ export interface FlowStoreState {
     edgeLabel?: string
   ) => void;
   addBranchPair: (parentNodeId: string, direction: 'down' | 'right') => void;
+  addBranches: (parentNodeId: string, direction: 'down' | 'right', count: number) => void;
   addSwimlaneBatch: (params: {
     titles: string[];
     orientation: 'horizontal' | 'vertical';
@@ -213,6 +214,7 @@ export interface FlowStoreState {
   }) => void;
   duplicateNode: (nodeId: string | string[]) => void;
   updateNodeData: (nodeId: string | string[], patch: Partial<FlowNodeData>) => void;
+  applySpoilerChange: (change: (nodes: AppFlowNode[], edges: AppFlowEdge[]) => AppFlowNode[]) => void;
   setSpoiler: (nodeIds: string[], patch: { branchCollapsed?: boolean; spoilerMasked?: boolean }) => void;
   toggleNodeMinimized: (nodeId: string) => void;
   setAllNodesMinimized: (minimized: boolean) => void;
@@ -971,75 +973,59 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       }));
     },
 
-    addBranchPair: (parentNodeId, direction) => {
-      const board = get().getActiveBoard();
-      const parent = board.nodes.find((n) => n.id === parentNodeId);
+    addBranchPair: (parentNodeId, direction) => get().addBranches(parentNodeId, direction, 2),
+
+    addBranches: (parentNodeId, direction, count) => {
+      const parent = get().getActiveBoard().nodes.find((n) => n.id === parentNodeId);
       if (!parent) return;
 
       get().pushSnapshot();
-
-      const posA =
-        direction === 'down'
-          ? { x: Math.max(40, parent.position.x - 190), y: parent.position.y + 250 }
-          : { x: parent.position.x + 370, y: Math.max(40, parent.position.y - 125) };
-
-      const posB =
-        direction === 'down'
-          ? { x: parent.position.x + 190, y: parent.position.y + 250 }
-          : { x: parent.position.x + 370, y: parent.position.y + 125 };
-
-      const idA = `node_${Date.now()}_a`;
-      const idB = `node_${Date.now()}_b`;
-
-      const makeChild = (
-        id: string,
-        title: string,
-        pos: { x: number; y: number },
-        color: AccentColor
-      ): AppFlowNode => ({
-        id,
-        type: 'flowCard',
-        position: pos,
-        data: {
-          kind: 'scene',
-          title,
-          summary: '',
-          location: parent.data.location,
-          timeLabel: parent.data.timeLabel,
-          seasonOrPhase: parent.data.seasonOrPhase,
-          routeTag: parent.data.routeTag,
-          minimized: parent.data.minimized,
-          color,
-          customValues: {},
-        },
-      });
-
-      const nodeA = makeChild(idA, '分岐Aの展開', posA, 'sky');
-      const nodeB = makeChild(idB, '分岐Bの展開', posB, 'emerald');
-
-      const edgeA: AppFlowEdge = {
-        id: `e_${Date.now()}_ea`,
-        source: parentNodeId,
-        target: idA,
-        type: 'interactive',
-        label: '選択肢A',
-        animated: true,
-      };
-      const edgeB: AppFlowEdge = {
-        id: `e_${Date.now()}_eb`,
-        source: parentNodeId,
-        target: idB,
-        type: 'interactive',
-        label: '選択肢B',
-        animated: true,
-      };
+      const size = Math.max(2, Math.min(12, Math.round(count) || 2));
+      const colors: AccentColor[] = ['sky', 'emerald', 'amber', 'violet', 'rose', 'teal', 'indigo', 'slate'];
+      const down = direction === 'down';
+      const { x, y } = parent.position;
+      const spacing = down ? 340 : 210;
+      const start = Math.max(40, (down ? x : y) - spacing * (size - 1) / 2);
+      const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const nodes: AppFlowNode[] = [];
+      const edges: AppFlowEdge[] = [];
+      for (let i = 0; i < size; i++) {
+        const letter = String.fromCharCode(65 + i);
+        const id = `node_${stamp}_${letter}`;
+        const offset = start + i * spacing;
+        nodes.push({
+          id,
+          type: 'flowCard',
+          position: down ? { x: offset, y: y + 250 } : { x: x + 370, y: offset },
+          data: {
+            kind: 'scene',
+            title: `分岐${letter}の展開`,
+            summary: '',
+            location: parent.data.location,
+            timeLabel: parent.data.timeLabel,
+            seasonOrPhase: parent.data.seasonOrPhase,
+            routeTag: parent.data.routeTag,
+            minimized: parent.data.minimized,
+            color: colors[i % colors.length],
+            customValues: {},
+          },
+        });
+        edges.push({
+          id: `e_${stamp}_${letter}`,
+          source: parentNodeId,
+          target: id,
+          type: 'interactive',
+          label: `選択肢${letter}`,
+          animated: true,
+        });
+      }
 
       updateActiveBoard((b) => ({
         ...b,
-        nodes: [...b.nodes, nodeA, nodeB],
-        edges: [...b.edges, edgeA, edgeB],
+        nodes: [...b.nodes, ...nodes],
+        edges: [...b.edges, ...edges],
       }));
-      set({ selectedNodeId: idA, selectedEdgeId: null });
+      set({ selectedNodeId: nodes[0].id, selectedEdgeId: null });
     },
 
     addSwimlaneBatch: ({ titles, orientation, color, subtitlePrefix = '' }) => {
@@ -1145,20 +1131,12 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     },
 
     setSpoiler: (nodeIds, patch) => {
-      const ids = new Set(nodeIds);
+      get().applySpoilerChange(nodes => setFlags(nodes, nodeIds, patch));
+    },
+
+    applySpoilerChange: change => {
       const board = get().getActiveBoard();
-      const nodes = board.nodes.map(n => {
-        if (!ids.has(n.id) || n.data.kind === 'lane') return n;
-        const data = { ...n.data };
-        let changed = false;
-        for (const key of ['branchCollapsed', 'spoilerMasked'] as const) {
-          if (patch[key] === undefined || Boolean(data[key]) === patch[key]) continue;
-          changed = true;
-          if (patch[key]) data[key] = true;
-          else delete data[key];
-        }
-        return changed ? { ...n, data } : n;
-      });
+      const nodes = change(board.nodes, board.edges);
       if (nodes.every((n, i) => n === board.nodes[i])) return;
       get().pushSnapshot();
       updateActiveBoard(b => ({ ...b, nodes }));

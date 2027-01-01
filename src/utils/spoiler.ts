@@ -41,6 +41,58 @@ export function countHiddenAfter(nodes: AppFlowNode[], edges: AppFlowEdge[], id:
   return [...walk(next, next.get(id) ?? [])].filter(child => hidden.has(child)).length;
 }
 
+export function setFlags(nodes: AppFlowNode[], ids: Iterable<string>, patch: { branchCollapsed?: boolean; spoilerMasked?: boolean }) {
+  const targets = new Set(ids);
+  return nodes.map(n => {
+    if (!targets.has(n.id) || n.data.kind === 'lane') return n;
+    const data = { ...n.data };
+    let changed = false;
+    for (const key of ['branchCollapsed', 'spoilerMasked'] as const) {
+      if (patch[key] === undefined || Boolean(data[key]) === patch[key]) continue;
+      changed = true;
+      if (patch[key]) data[key] = true;
+      else delete data[key];
+    }
+    return changed ? { ...n, data } : n;
+  });
+}
+
+export function expandOneStep(nodes: AppFlowNode[], edges: AppFlowEdge[], id: string) {
+  const before = getHiddenNodeIds(nodes, edges);
+  const opened = setFlags(nodes, [id], { branchCollapsed: false });
+  const children = new Set(cardGraph(nodes, edges).get(id));
+  const added = nodes.filter(n => children.has(n.id) && before.has(n.id) && !n.data.branchCollapsed);
+  const folded = setFlags(opened, added.map(n => n.id), { branchCollapsed: true });
+  const hidden = getHiddenNodeIds(folded, edges);
+  // 起点のない循環で、展開元が隠れる場合は子を折りたたまない。
+  if ([...hidden].some(child => !before.has(child))) return opened;
+  return folded.map((n, i) => n !== opened[i] && !countHiddenAfter(folded, edges, n.id, hidden) ? opened[i] : n);
+}
+
+export function expandAll(nodes: AppFlowNode[], edges: AppFlowEdge[], id: string) {
+  return setFlags(nodes, walk(cardGraph(nodes, edges), [id]), { branchCollapsed: false });
+}
+
+export function spoilExceptStart(nodes: AppFlowNode[], edges: AppFlowEdge[], { fold, mask }: { fold: boolean; mask: boolean }) {
+  const starts = nodes.filter(n => n.data.kind === 'start');
+  if (fold && !starts.length) return nodes;
+  const next = cardGraph(nodes, edges);
+  const folded = fold
+    ? setFlags(nodes, starts.filter(n => next.get(n.id)?.length).map(n => n.id), { branchCollapsed: true })
+    : nodes;
+  const hidden = mask ? undefined : getHiddenNodeIds(folded, edges);
+  const targets = folded.filter(n => n.data.kind !== 'start' && !hidden?.has(n.id));
+  return setFlags(folded, targets.map(n => n.id), { spoilerMasked: true });
+}
+
+export function unmaskUpTo(nodes: AppFlowNode[], edges: AppFlowEdge[], id: string) {
+  const previous = cardGraph(nodes, edges.map(e => ({ ...e, source: e.target, target: e.source })));
+  const ancestors = walk(previous, [id]);
+  const singleFold = setFlags(nodes, nodes.filter(n => n.id !== id).map(n => n.id), { branchCollapsed: false });
+  const hidden = getHiddenNodeIds(setFlags(singleFold, [id], { branchCollapsed: true }), edges);
+  return setFlags(nodes, [...ancestors].filter(key => !hidden.has(key)), { spoilerMasked: false });
+}
+
 export function maskNodeData(data: FlowNodeData): FlowNodeData {
   return {
     ...data, title: '???',

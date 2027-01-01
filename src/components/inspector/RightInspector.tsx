@@ -1,4 +1,4 @@
-import { applySpoilers } from '../../utils/spoiler';
+import { applySpoilers, expandAll, expandOneStep, unmaskUpTo } from '../../utils/spoiler';
 import { BulkInspector } from './BulkInspector';
 import React, { useMemo, useState } from 'react';
 import {
@@ -84,6 +84,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [quickConnectLabel, setQuickConnectLabel] = useState('');
 
   const setSpoiler = useFlowStore(s => s.setSpoiler);
+  const applySpoilerChange = useFlowStore(s => s.applySpoilerChange);
   const boards = useMemo(() => project.boards.map(applySpoilers), [project.boards]);
   const visibleBoard = boards.find(b => b.id === board.id)!;
   const selectedNodes = visibleBoard.nodes.filter(n => n.selected);
@@ -142,14 +143,26 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const { data } = selectedNode;
     const isLane = data.kind === 'lane';
     const spoilerButtons = !isLane && (
-      <div className="flex gap-2 text-xs">
+      <div className="flex flex-wrap gap-2 text-xs">
         <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
           onClick={() => setSpoiler([selectedNode.id], { spoilerMasked: !data.spoilerMasked })}>
           {data.spoilerMasked ? '伏せ字を解除' : '伏せ字にする'}
         </button>
-        <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
-          onClick={() => setSpoiler([selectedNode.id], { branchCollapsed: !data.branchCollapsed })}>
-          {data.branchCollapsed ? '展開' : '以降を非表示'}
+        {data.branchCollapsed ? (
+          <>
+            <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
+              onClick={() => applySpoilerChange((nodes, edges) => expandOneStep(nodes, edges, selectedNode.id))}>1段展開</button>
+            <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
+              onClick={() => applySpoilerChange((nodes, edges) => expandAll(nodes, edges, selectedNode.id))}>全展開</button>
+          </>
+        ) : (
+          <button className={`flex-1 rounded-lg border py-1.5 ${subBoxClass}`}
+            onClick={() => setSpoiler([selectedNode.id], { branchCollapsed: true })}>以降を非表示</button>
+        )}
+        <button className={`w-full rounded-lg border py-1.5 disabled:opacity-50 ${subBoxClass}`}
+          disabled={unmaskUpTo(board.nodes, board.edges, selectedNode.id).every((n, i) => n === board.nodes[i])}
+          onClick={() => applySpoilerChange((nodes, edges) => unmaskUpTo(nodes, edges, selectedNode.id))}>
+          ここまでの伏せ字を解除
         </button>
       </div>
     );
