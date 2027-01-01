@@ -25,7 +25,16 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import type { AppFlowNode, FlowNodeKind } from '../../types/flowchart';
-import { ACCENT_COLORS, NODE_KIND_META, UI_THEMES } from '../../utils/colors';
+import {
+  ACCENT_COLORS,
+  NODE_KIND_META,
+  UI_THEMES,
+  adjustHexBrightness,
+  getContrastTextColor,
+  hexToRgba,
+  isLightHex,
+  normalizeHex,
+} from '../../utils/colors';
 import { useFlowStore } from '../../store/useFlowStore';
 import { formatSaveInfo, saveShortNumber } from '../../utils/saveInfo';
 
@@ -169,11 +178,82 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const highlighted = hasActiveFilter && matchesFilter;
   const isMinimized = Boolean(view.minimized);
 
-  const cardBg = isLight ? theme.lightBg : theme.bg;
-  const cardBorder = isLight ? theme.lightBorder : theme.border;
-  const headerBg = isLight ? theme.lightHeaderBg : theme.headerBg;
-  const badgeBg = isLight ? theme.lightBadgeBg : theme.badgeBg;
-  const badgeText = isLight ? theme.lightBadgeText : theme.badgeText;
+  // Mermaid style 風のカスタム配色解決
+  const customFill = normalizeHex(view.customColors?.fill);
+  const customStroke = normalizeHex(view.customColors?.stroke);
+  const customText = normalizeHex(view.customColors?.textColor);
+  const customHeaderBg = normalizeHex(view.customColors?.headerBg);
+  const effectiveLight = customFill ? isLightHex(customFill) : isLight;
+
+  const resolvedTextColor = customText ?? (customFill ? getContrastTextColor(customFill) : undefined);
+  const resolvedHeaderBg =
+    customHeaderBg ??
+    (customFill ? adjustHexBrightness(customFill, effectiveLight ? -14 : 16) : undefined);
+  const resolvedStroke =
+    customStroke ??
+    (customFill ? adjustHexBrightness(customFill, effectiveLight ? -42 : 42) : undefined);
+
+  const cardBg = customFill ? '' : isLight ? theme.lightBg : theme.bg;
+  const cardBorder = resolvedStroke ? '' : isLight ? theme.lightBorder : theme.border;
+  const headerBg = resolvedHeaderBg ? '' : isLight ? theme.lightHeaderBg : theme.headerBg;
+  const badgeBg = customFill ? '' : isLight ? theme.lightBadgeBg : theme.badgeBg;
+  const badgeText = resolvedTextColor ? '' : isLight ? theme.lightBadgeText : theme.badgeText;
+
+  const borderStyleClass =
+    view.borderStyle === 'dashed'
+      ? 'border-2 border-dashed'
+      : view.borderStyle === 'thick'
+      ? 'border-[3px]'
+      : 'border';
+
+  const shape = view.shape ?? 'rounded';
+  const shapeRadiusClass =
+    shape === 'rect'
+      ? 'rounded-sm'
+      : shape === 'stadium'
+      ? 'rounded-[24px]'
+      : shape === 'subroutine'
+      ? 'rounded-md'
+      : shape === 'hexagon'
+      ? 'rounded-2xl'
+      : 'rounded-xl';
+
+  const headerRadiusClass =
+    shape === 'rect'
+      ? 'rounded-t-[2px]'
+      : shape === 'stadium'
+      ? 'rounded-t-[22px]'
+      : shape === 'subroutine'
+      ? 'rounded-t-[4px]'
+      : shape === 'hexagon'
+      ? 'rounded-t-[14px]'
+      : 'rounded-t-xl';
+
+  const footerRadiusClass =
+    shape === 'rect'
+      ? 'rounded-b-[2px]'
+      : shape === 'stadium'
+      ? 'rounded-b-[22px]'
+      : shape === 'subroutine'
+      ? 'rounded-b-[4px]'
+      : shape === 'hexagon'
+      ? 'rounded-b-[14px]'
+      : 'rounded-b-xl';
+
+  const cardInlineStyle: React.CSSProperties = {
+    ...(customFill ? { backgroundColor: customFill } : {}),
+    ...(resolvedStroke ? { borderColor: resolvedStroke } : {}),
+    ...(resolvedTextColor ? { color: resolvedTextColor } : {}),
+    ...(shape === 'subroutine'
+      ? {
+          boxShadow: `inset 5px 0 0 ${resolvedStroke ?? theme.hex}55, inset -5px 0 0 ${resolvedStroke ?? theme.hex}55`,
+        }
+      : shape === 'hexagon'
+      ? {
+          boxShadow: `inset 4px 0 0 ${resolvedStroke ?? theme.hex}, inset -4px 0 0 ${resolvedStroke ?? theme.hex}`,
+        }
+      : {}),
+  };
 
   const handleCommonClass = isLight
     ? '!h-3.5 !w-3.5 !border-2 !border-white !bg-indigo-500 shadow transition-transform hover:scale-135'
@@ -181,9 +261,10 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
 
   return (
     <div
+      style={cardInlineStyle}
       className={`group relative ${saveInfo ? `outline-double outline-4 outline-offset-3 ${isLight ? 'outline-rose-600' : 'outline-rose-400'}` : ''} ${
         isMinimized ? 'w-[235px]' : 'w-[292px]'
-      } rounded-xl border transition-all duration-150 ${cardBg} ${cardBorder} ${
+      } ${shapeRadiusClass} ${borderStyleClass} transition-all duration-150 ${cardBg} ${cardBorder} ${
         isLaneLinkMode && isLinkedToTargetLane
           ? 'ring-3 ring-sky-400 shadow-[0_0_24px_rgba(14,165,233,0.4)] cursor-pointer'
           : isLaneLinkMode
@@ -289,10 +370,12 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
 
       {/* カードヘッダー：種別・ルートタグ・接続ボタン・最小化トグル */}
       <div
-        className={`flex items-center justify-between gap-1 ${
-          isMinimized ? 'rounded-t-xl' : 'rounded-t-xl'
-        } border-b ${
-          isLight ? 'border-black/10' : 'border-white/10'
+        style={{
+          ...(resolvedHeaderBg ? { backgroundColor: resolvedHeaderBg } : {}),
+          ...(resolvedTextColor ? { color: resolvedTextColor } : {}),
+        }}
+        className={`flex items-center justify-between gap-1 ${headerRadiusClass} border-b ${
+          effectiveLight ? 'border-black/10' : 'border-white/10'
         } px-2.5 py-1.5 ${headerBg}`}
       >
         <div className="flex items-center gap-1.5 min-w-0">
@@ -305,8 +388,16 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
         <div className="flex items-center gap-1 shrink-0">
           {view.routeTag && !isMinimized && (
             <span
+              style={
+                customFill
+                  ? {
+                      backgroundColor: hexToRgba(resolvedTextColor ?? '#0f172a', 0.1),
+                      color: resolvedTextColor,
+                    }
+                  : undefined
+              }
               className={`inline-flex max-w-[105px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-medium border ${
-                isLight ? 'border-black/10' : 'border-white/10'
+                effectiveLight ? 'border-black/10' : 'border-white/10'
               } ${badgeBg} ${badgeText}`}
               title={`ルート: ${view.routeTag}`}
             >
@@ -392,8 +483,9 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               <div
                 onDoubleClick={view.spoilerMasked ? undefined : startTitleEdit}
                 title={view.spoilerMasked ? undefined : `${view.title}\n（ダブルクリックでタイトル編集）`}
+                style={resolvedTextColor ? { color: resolvedTextColor } : undefined}
                 className={`truncate text-xs font-bold cursor-text ${
-                  isLight ? 'text-slate-800' : 'text-slate-100'
+                  resolvedTextColor ? '' : isLight ? 'text-slate-800' : 'text-slate-100'
                 }`}
               >
                 {view.title || '（無題）'}
@@ -562,8 +654,9 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               <div
                 onDoubleClick={view.spoilerMasked ? undefined : startTitleEdit}
                 title={view.spoilerMasked ? undefined : 'ダブルクリックでタイトルを直接編集'}
+                style={resolvedTextColor ? { color: resolvedTextColor } : undefined}
                 className={`whitespace-pre-wrap break-words text-[13.5px] font-bold leading-snug cursor-text ${
-                  isLight ? 'text-slate-900' : 'text-slate-100'
+                  resolvedTextColor ? '' : isLight ? 'text-slate-900' : 'text-slate-100'
                 }`}
               >
                 {view.title || '（無題のノード）'}
@@ -572,8 +665,9 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
 
             {view.summary && (
               <p
+                style={resolvedTextColor ? { color: resolvedTextColor, opacity: 0.85 } : undefined}
                 className={`line-clamp-3 text-xs leading-relaxed whitespace-pre-line ${
-                  isLight ? 'text-slate-700' : 'text-slate-300/90'
+                  resolvedTextColor ? '' : isLight ? 'text-slate-700' : 'text-slate-300/90'
                 }`}
               >
                 {view.summary}
@@ -636,8 +730,8 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           {/* ワンクリック派生ノード追加クイックバー（選択時またはホバー時） */}
           {!view.branchCollapsed && !view.spoilerMasked && (
           <div
-            className={`nodrag flex items-center justify-end gap-1 whitespace-nowrap border-t px-2 py-1 rounded-b-xl transition-opacity focus-within:opacity-100 ${
-              isLight
+            className={`nodrag flex items-center justify-end gap-1 whitespace-nowrap border-t px-2 py-1 ${footerRadiusClass} transition-opacity focus-within:opacity-100 ${
+              effectiveLight
                 ? 'border-black/10 bg-white/55'
                 : 'border-slate-800/80 bg-slate-950/50'
             } ${selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}

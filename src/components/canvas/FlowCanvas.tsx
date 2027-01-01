@@ -18,7 +18,7 @@ import { LaneNode } from '../nodes/LaneNode';
 import { InteractiveEdge } from '../edges/InteractiveEdge';
 import { DraggableMiniMap } from './DraggableMiniMap';
 import { useFlowStore } from '../../store/useFlowStore';
-import { ACCENT_COLORS, UI_THEMES } from '../../utils/colors';
+import { ACCENT_COLORS, UI_THEMES, normalizeHex } from '../../utils/colors';
 import type { AppFlowEdge } from '../../types/flowchart';
 
 const nodeTypes: NodeTypes = {
@@ -170,12 +170,24 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
     return board.edges.map((edge) => {
       const { sourceHandle, targetHandle } = resolveEdgeHandles(edge, nodeMap, board.edges);
 
+      const customHex = normalizeHex(edge.data?.customColor);
       const colorKey = edge.data?.color;
-      const strokeHex = colorKey
+      const strokeHex = customHex
+        ? customHex
+        : colorKey
         ? ACCENT_COLORS[colorKey]?.hex ?? '#6366f1'
         : edge.selected
         ? palette.selectedEdgeHex
         : palette.defaultEdgeHex;
+
+      const lineStyle = edge.data?.lineStyle ?? (edge.data?.dashed ? 'dashed' : 'solid');
+      const arrowType = edge.data?.arrowType ?? 'arrow';
+      const marker = {
+        type: MarkerType.ArrowClosed,
+        color: strokeHex,
+        width: lineStyle === 'thick' ? 20 : 18,
+        height: lineStyle === 'thick' ? 20 : 18,
+      };
 
       return {
         ...edge,
@@ -184,17 +196,20 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef }) => {
         sourceHandle,
         targetHandle,
         reconnectable: true,
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          color: strokeHex,
-          width: 18,
-          height: 18,
-        },
+        markerStart: arrowType === 'both' ? marker : undefined,
+        markerEnd: arrowType === 'none' ? undefined : marker,
         style: {
           ...edge.style,
           stroke: strokeHex,
-          strokeWidth: edge.selected ? 3 : 2.2,
-          strokeDasharray: edge.data?.dashed ? '6 4' : undefined,
+          strokeWidth:
+            lineStyle === 'thick'
+              ? edge.selected
+                ? 4.6
+                : 3.6
+              : edge.selected
+              ? 3
+              : 2.2,
+          strokeDasharray: lineStyle === 'dashed' ? '6 4' : undefined,
         },
       };
     });

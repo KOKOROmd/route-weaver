@@ -22,8 +22,25 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useFlowStore } from '../../store/useFlowStore';
-import { ACCENT_COLORS, NODE_KIND_META, UI_THEMES } from '../../utils/colors';
-import type { AccentColor, FlowNodeKind } from '../../types/flowchart';
+import {
+  ACCENT_COLORS,
+  MERMAID_COLOR_PRESETS,
+  NODE_KIND_META,
+  NODE_SHAPE_META,
+  UI_THEMES,
+  hasCustomColors,
+  normalizeHex,
+} from '../../utils/colors';
+import type {
+  AccentColor,
+  EdgeArrowType,
+  EdgeLabelPosition,
+  EdgeLabelStyle,
+  EdgeLineStyle,
+  FlowNodeKind,
+  NodeBorderStyle,
+  NodeShape,
+} from '../../types/flowchart';
 
 interface RightInspectorProps {
   onOpenCustomFields: () => void;
@@ -347,24 +364,194 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </div>
             )}
 
-            {/* カラーパレット */}
-            <div className="flex items-center justify-between pt-0.5">
+            {/* カラーパレット（基本8色 ＋ Mermaid style風の自由配色・枠線・形状） */}
+            <div className={`rounded-xl border p-2.5 space-y-2.5 ${subBoxClass}`}>
+              <div className="flex items-center justify-between">
+                <span className={`text-[11px] font-semibold ${labelTextClass}`}>
+                  色・スタイル（Mermaid style対応）
+                </span>
+                {hasCustomColors(data.customColors) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateNodeData(selectedNode.id, { customColors: undefined })
+                    }
+                    className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-rose-500 hover:bg-rose-500/15 transition"
+                  >
+                    カスタム色リセット
+                  </button>
+                )}
+              </div>
+
+              {/* プリセットアクセント8色 */}
               <div className="flex items-center gap-1.5">
                 {(Object.keys(ACCENT_COLORS) as AccentColor[]).map((c) => (
                   <button
                     key={c}
                     type="button"
-                    onClick={() => updateNodeData(selectedNode.id, { color: c })}
+                    onClick={() =>
+                      updateNodeData(selectedNode.id, {
+                        color: c,
+                        customColors: undefined,
+                      })
+                    }
                     title={ACCENT_COLORS[c].label}
                     style={{ backgroundColor: ACCENT_COLORS[c].hex }}
                     className={`h-5 w-5 rounded-full transition-transform ${
-                      data.color === c
+                      data.color === c && !hasCustomColors(data.customColors)
                         ? 'scale-115 ring-2 ring-indigo-500 ring-offset-1'
                         : 'opacity-65 hover:opacity-100'
                     }`}
                   />
                 ))}
               </div>
+
+              {/* Mermaid風パステル・ハイコントラストプリセット */}
+              <div>
+                <div className="text-[10px] text-slate-400 mb-1">
+                  Mermaid風パレット（背景＋枠線＋文字）
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {MERMAID_COLOR_PRESETS.map((preset) => {
+                    const isSelected =
+                      normalizeHex(data.customColors?.fill) === preset.fill &&
+                      normalizeHex(data.customColors?.stroke) === preset.stroke;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          updateNodeData(selectedNode.id, {
+                            customColors: {
+                              fill: preset.fill,
+                              stroke: preset.stroke,
+                              textColor: preset.textColor,
+                            },
+                          })
+                        }
+                        title={`${preset.label} (fill:${preset.fill}, stroke:${preset.stroke})`}
+                        style={{
+                          backgroundColor: preset.fill,
+                          borderColor: preset.stroke,
+                        }}
+                        className={`h-5 w-5 rounded-md border-2 transition-transform ${
+                          isSelected
+                            ? 'scale-115 ring-2 ring-indigo-500 ring-offset-1'
+                            : 'hover:scale-110'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 自由カラーピッカー（背景 / 枠線 / 文字） */}
+              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                {(
+                  [
+                    ['fill', '背景 (fill)', '#fef9c3'],
+                    ['stroke', '枠線 (stroke)', '#ca8a04'],
+                    ['textColor', '文字 (color)', '#0f172a'],
+                  ] as const
+                ).map(([key, label, fallback]) => {
+                  const current = normalizeHex(data.customColors?.[key]);
+                  return (
+                    <label key={key} className="block space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">{label}</span>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="color"
+                          value={current ?? fallback}
+                          onChange={(e) =>
+                            updateNodeData(selectedNode.id, {
+                              customColors: {
+                                ...(data.customColors ?? {}),
+                                [key]: e.target.value,
+                              },
+                            })
+                          }
+                          className="h-6 w-7 shrink-0 cursor-pointer rounded border border-slate-400/50 bg-transparent p-0"
+                        />
+                        <input
+                          type="text"
+                          value={data.customColors?.[key] ?? ''}
+                          placeholder="自動"
+                          onChange={(e) =>
+                            updateNodeData(selectedNode.id, {
+                              customColors: {
+                                ...(data.customColors ?? {}),
+                                [key]: e.target.value || undefined,
+                              },
+                            })
+                          }
+                          className={`w-full min-w-0 rounded border px-1 py-0.5 font-mono text-[10px] outline-none ${inputClass}`}
+                        />
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* 枠線スタイル */}
+              <div className="grid grid-cols-3 gap-1 pt-0.5">
+                {(
+                  [
+                    ['solid', '実線枠'],
+                    ['dashed', '破線枠'],
+                    ['thick', '太線枠'],
+                  ] as [NodeBorderStyle, string][]
+                ).map(([val, lbl]) => {
+                  const active = (data.borderStyle ?? (isLane ? 'dashed' : 'solid')) === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => updateNodeData(selectedNode.id, { borderStyle: val })}
+                      className={`rounded-md border py-1 text-[10.5px] font-semibold transition ${
+                        active
+                          ? 'border-indigo-500 bg-indigo-600 text-white'
+                          : isLight
+                          ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* ノード形状（Mermaidノード記法） */}
+              {!isLane && (
+                <div>
+                  <div className="text-[10px] text-slate-400 mb-1">
+                    ノード形状（Mermaid記法）
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(Object.keys(NODE_SHAPE_META) as NodeShape[]).map((sh) => {
+                      const meta = NODE_SHAPE_META[sh];
+                      const active = (data.shape ?? 'rounded') === sh;
+                      return (
+                        <button
+                          key={sh}
+                          type="button"
+                          title={meta.description}
+                          onClick={() => updateNodeData(selectedNode.id, { shape: sh })}
+                          className={`rounded-md border px-1.5 py-1 text-[10px] font-semibold transition ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-600 text-white'
+                              : isLight
+                              ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {meta.label} <span className="opacity-70">{meta.syntax}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1145,6 +1332,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   // 2) エッジ（接続線）選択時の編集パネル
   if (selectedEdge) {
+    const edgeLabelPos: EdgeLabelPosition = selectedEdge.data?.labelPosition ?? 'center';
+    const edgeLabelStyle: EdgeLabelStyle = selectedEdge.data?.labelStyle ?? 'mermaid';
+    const edgeLineStyle: EdgeLineStyle =
+      selectedEdge.data?.lineStyle ?? (selectedEdge.data?.dashed ? 'dashed' : 'solid');
+    const edgeArrowType: EdgeArrowType = selectedEdge.data?.arrowType ?? 'arrow';
+    const edgeCustomHex = normalizeHex(selectedEdge.data?.customColor);
+    const offsetX = selectedEdge.data?.labelOffsetX ?? 0;
+    const offsetY = selectedEdge.data?.labelOffsetY ?? 0;
+
     return (
       <aside className={`flex h-full w-80 shrink-0 flex-col border-l transition-colors ${panelClass}`}>
         <div className={`flex items-center justify-between border-b px-3.5 py-2.5 ${headerBorderClass}`}>
@@ -1160,7 +1356,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </button>
         </div>
 
-        <div className="p-3.5 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
           <div>
             <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
               ラベル（選択肢テキスト・分岐条件）
@@ -1192,10 +1388,211 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className={`block text-[11px] font-semibold mb-1.5 ${labelTextClass}`}>
-              線の色
-            </label>
+          {/* 矢印ラベルの表示位置（Mermaid中央・始点・終点・自動 + 微調整） */}
+          <div className={`rounded-xl border p-2.5 space-y-2.5 ${subBoxClass}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-[11px] font-semibold ${labelTextClass}`}>
+                ラベル表示位置
+              </span>
+              {(offsetX !== 0 || offsetY !== 0) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateEdgeProps(selectedEdge.id, {
+                      labelOffsetX: 0,
+                      labelOffsetY: 0,
+                    })
+                  }
+                  className="text-[10px] font-semibold text-indigo-500 hover:underline"
+                >
+                  微調整をリセット
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1">
+              {(
+                [
+                  ['center', '中央 (Mermaid)'],
+                  ['source', '始点寄り'],
+                  ['target', '終点寄り'],
+                  ['auto', '自動回避'],
+                ] as [EdgeLabelPosition, string][]
+              ).map(([pos, lbl]) => (
+                <button
+                  key={pos}
+                  type="button"
+                  onClick={() =>
+                    updateEdgeProps(selectedEdge.id, { labelPosition: pos })
+                  }
+                  className={`rounded-md border py-1 text-[10.5px] font-semibold transition ${
+                    edgeLabelPos === pos
+                      ? 'border-indigo-500 bg-indigo-600 text-white'
+                      : isLight
+                      ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            {/* ラベル見た目スタイル */}
+            <div>
+              <div className="text-[10px] text-slate-400 mb-1">ラベルの見た目</div>
+              <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    ['mermaid', 'Mermaid風（線上）'],
+                    ['card', 'カード枠'],
+                  ] as [EdgeLabelStyle, string][]
+                ).map(([st, lbl]) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() =>
+                      updateEdgeProps(selectedEdge.id, { labelStyle: st })
+                    }
+                    className={`rounded-md border py-1 text-[10.5px] font-semibold transition ${
+                      edgeLabelStyle === st
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : isLight
+                        ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* X/Y 微調整スライダー */}
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <label className="block text-[10px] text-slate-400">
+                横ずれ: <span className="font-mono">{offsetX}px</span>
+                <input
+                  type="range"
+                  min={-120}
+                  max={120}
+                  step={4}
+                  value={offsetX}
+                  onChange={(e) =>
+                    updateEdgeProps(selectedEdge.id, {
+                      labelOffsetX: Number(e.target.value),
+                    })
+                  }
+                  className="mt-1 w-full accent-indigo-500"
+                />
+              </label>
+              <label className="block text-[10px] text-slate-400">
+                縦ずれ: <span className="font-mono">{offsetY}px</span>
+                <input
+                  type="range"
+                  min={-120}
+                  max={120}
+                  step={4}
+                  value={offsetY}
+                  onChange={(e) =>
+                    updateEdgeProps(selectedEdge.id, {
+                      labelOffsetY: Number(e.target.value),
+                    })
+                  }
+                  className="mt-1 w-full accent-indigo-500"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* 線の種類＆矢印の向き（Mermaid記法準拠） */}
+          <div className={`rounded-xl border p-2.5 space-y-2.5 ${subBoxClass}`}>
+            <div>
+              <div className={`text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                線の種類（Mermaid記法）
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    ['solid', '実線 -->'],
+                    ['dashed', '破線 -.->'],
+                    ['thick', '太線 ==>'],
+                  ] as [EdgeLineStyle, string][]
+                ).map(([st, lbl]) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() =>
+                      updateEdgeProps(selectedEdge.id, { lineStyle: st })
+                    }
+                    className={`rounded-md border py-1 text-[10px] font-semibold transition ${
+                      edgeLineStyle === st
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : isLight
+                        ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className={`text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                矢印の向き
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    ['arrow', '片矢印 -->'],
+                    ['both', '両矢印 <-->'],
+                    ['none', '線のみ ---'],
+                  ] as [EdgeArrowType, string][]
+                ).map(([ar, lbl]) => (
+                  <button
+                    key={ar}
+                    type="button"
+                    onClick={() =>
+                      updateEdgeProps(selectedEdge.id, { arrowType: ar })
+                    }
+                    className={`rounded-md border py-1 text-[10px] font-semibold transition ${
+                      edgeArrowType === ar
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : isLight
+                        ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 線の色（プリセット＋自由カラーピッカー） */}
+          <div className={`rounded-xl border p-2.5 space-y-2 ${subBoxClass}`}>
+            <div className="flex items-center justify-between">
+              <label className={`text-[11px] font-semibold ${labelTextClass}`}>
+                線の色
+              </label>
+              {(selectedEdge.data?.color || edgeCustomHex) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateEdgeProps(selectedEdge.id, {
+                      color: null,
+                      customColor: null,
+                    })
+                  }
+                  className="text-[10px] font-semibold text-rose-500 hover:underline"
+                >
+                  標準色に戻す
+                </button>
+              )}
+            </div>
             <div className="flex items-center gap-1.5">
               {(Object.keys(ACCENT_COLORS) as AccentColor[]).map((c) => (
                 <button
@@ -1204,12 +1601,34 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   onClick={() => updateEdgeProps(selectedEdge.id, { color: c })}
                   style={{ backgroundColor: ACCENT_COLORS[c].hex }}
                   className={`h-5 w-5 rounded-full transition-transform ${
-                    selectedEdge.data?.color === c
+                    selectedEdge.data?.color === c && !edgeCustomHex
                       ? 'scale-115 ring-2 ring-indigo-500 ring-offset-1'
                       : 'opacity-65 hover:opacity-100'
                   }`}
                 />
               ))}
+            </div>
+            <div className="flex items-center gap-2 pt-0.5">
+              <span className="text-[10px] text-slate-400">カスタム色:</span>
+              <input
+                type="color"
+                value={edgeCustomHex ?? '#6366f1'}
+                onChange={(e) =>
+                  updateEdgeProps(selectedEdge.id, { customColor: e.target.value })
+                }
+                className="h-6 w-8 cursor-pointer rounded border border-slate-400/50 bg-transparent p-0"
+              />
+              <input
+                type="text"
+                value={selectedEdge.data?.customColor ?? ''}
+                placeholder="#6366f1"
+                onChange={(e) =>
+                  updateEdgeProps(selectedEdge.id, {
+                    customColor: e.target.value || null,
+                  })
+                }
+                className={`flex-1 rounded border px-1.5 py-0.5 font-mono text-[10.5px] outline-none ${inputClass}`}
+              />
             </div>
           </div>
 
@@ -1224,18 +1643,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 className="rounded border-slate-400"
               />
               <span>流れアニメーション表示（重要分岐など）</span>
-            </label>
-
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(selectedEdge.data?.dashed)}
-                onChange={(e) =>
-                  updateEdgeProps(selectedEdge.id, { dashed: e.target.checked })
-                }
-                className="rounded border-slate-400"
-              />
-              <span>破線にする（サブ分岐・回想・参照線）</span>
             </label>
           </div>
         </div>

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MiniMap, useReactFlow } from '@xyflow/react';
 import { GripHorizontal, Maximize, RotateCcw } from 'lucide-react';
-import { ACCENT_COLORS, UI_THEMES } from '../../utils/colors';
-import type { UiThemeMode } from '../../types/flowchart';
+import { ACCENT_COLORS, UI_THEMES, normalizeHex } from '../../utils/colors';
+import type { NodeCustomColors, UiThemeMode } from '../../types/flowchart';
 
 interface DraggableMiniMapProps {
   canvasWrapperRef: React.RefObject<HTMLDivElement | null>;
@@ -250,6 +250,9 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
           margin: 0,
         }}
         nodeColor={(node) => {
+          const customColors = node.data?.customColors as NodeCustomColors | undefined;
+          const customHex = normalizeHex(customColors?.fill) ?? normalizeHex(customColors?.stroke);
+          if (customHex) return customHex;
           const color = (node.data?.color as keyof typeof ACCENT_COLORS) ?? 'indigo';
           return ACCENT_COLORS[color]?.hex ?? '#6366f1';
         }}

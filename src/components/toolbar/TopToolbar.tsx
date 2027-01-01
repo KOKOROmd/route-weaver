@@ -701,7 +701,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-500 transition"
         >
           <Download className="h-3.5 w-3.5" />
-          書き出し
+          書き出し / Mermaid
         </button>
         <button
           type="button"

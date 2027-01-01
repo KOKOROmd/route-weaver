@@ -12,6 +12,10 @@ import type {
   AppFlowEdge,
   AppFlowNode,
   CustomFieldDefinition,
+  EdgeArrowType,
+  EdgeLabelPosition,
+  EdgeLabelStyle,
+  EdgeLineStyle,
   FlowBoard,
   FlowNodeData,
   FlowNodeKind,
@@ -236,12 +240,25 @@ export interface FlowStoreState {
       label?: string;
       animated?: boolean;
       dashed?: boolean;
-      color?: AccentColor;
+      color?: AccentColor | null;
+      customColor?: string | null;
+      lineStyle?: EdgeLineStyle;
+      arrowType?: EdgeArrowType;
+      labelPosition?: EdgeLabelPosition;
+      labelOffsetX?: number;
+      labelOffsetY?: number;
+      labelStyle?: EdgeLabelStyle;
     }
   ) => void;
   deleteEdge: (edgeId: string) => void;
   autoLayoutActiveBoard: (direction: 'TB' | 'LR') => void;
   resolveOverlapsActiveBoard: () => void;
+  importMermaidToActiveBoard: (params: {
+    nodes: AppFlowNode[];
+    edges: AppFlowEdge[];
+    mode: 'append' | 'replace';
+    direction: 'TB' | 'LR';
+  }) => void;
 }
 
 const initial = loadInitialState();
@@ -1439,9 +1456,29 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         edges: b.edges.map((e) => {
           if (e.id !== edgeId) return e;
           const nextData = { ...(e.data ?? {}) };
-          if (patch.color !== undefined) nextData.color = patch.color;
-          if (patch.dashed !== undefined) nextData.dashed = patch.dashed;
+          if (patch.color !== undefined) {
+            nextData.color = patch.color === null ? undefined : patch.color;
+            if (patch.color !== null && patch.customColor === undefined) {
+              nextData.customColor = undefined;
+            }
+          }
+          if (patch.customColor !== undefined) {
+            nextData.customColor = patch.customColor === null ? undefined : patch.customColor;
+          }
+          if (patch.lineStyle !== undefined) {
+            nextData.lineStyle = patch.lineStyle;
+            nextData.dashed = patch.lineStyle === 'dashed';
+          } else if (patch.dashed !== undefined) {
+            nextData.dashed = patch.dashed;
+            nextData.lineStyle = patch.dashed ? 'dashed' : 'solid';
+          }
+          if (patch.arrowType !== undefined) nextData.arrowType = patch.arrowType;
+          if (patch.labelPosition !== undefined) nextData.labelPosition = patch.labelPosition;
+          if (patch.labelOffsetX !== undefined) nextData.labelOffsetX = patch.labelOffsetX;
+          if (patch.labelOffsetY !== undefined) nextData.labelOffsetY = patch.labelOffsetY;
+          if (patch.labelStyle !== undefined) nextData.labelStyle = patch.labelStyle;
 
+          const effectiveLineStyle = nextData.lineStyle ?? (nextData.dashed ? 'dashed' : 'solid');
           return {
             ...e,
             label: patch.label !== undefined ? patch.label : e.label,
@@ -1449,8 +1486,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
             data: nextData,
             style: {
               ...e.style,
-              strokeDasharray:
-                (patch.dashed ?? nextData.dashed) ? '6 4' : undefined,
+              strokeDasharray: effectiveLineStyle === 'dashed' ? '6 4' : undefined,
             },
           };
         }),
@@ -1482,6 +1518,34 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         ...b,
         nodes: syncLinkedLanes(resolveNodeOverlaps(b.nodes, b.edges)),
       }));
+    },
+
+    importMermaidToActiveBoard: ({ nodes, edges, mode, direction }) => {
+      if (nodes.length === 0) return;
+      get().pushSnapshot();
+      updateActiveBoard((b) => {
+        const laidOut = syncLinkedLanes(computeAutoLayout(nodes, edges, direction));
+        if (mode === 'replace') {
+          return { ...b, nodes: laidOut, edges };
+        }
+        // append の場合は既存ノードの右側にオフセット配置
+        const maxX = b.nodes.reduce((acc, n) => Math.max(acc, n.position.x + 340), 0);
+        const offsetX = b.nodes.length > 0 ? maxX + 80 : 0;
+        const shifted = laidOut.map((n) => ({
+          ...n,
+          position: { x: n.position.x + offsetX, y: n.position.y },
+        }));
+        return {
+          ...b,
+          nodes: [
+            ...shifted.filter((n) => n.data.kind === 'lane'),
+            ...b.nodes,
+            ...shifted.filter((n) => n.data.kind !== 'lane'),
+          ],
+          edges: [...b.edges, ...edges],
+        };
+      });
+      set({ selectedNodeId: null, selectedEdgeId: null });
     },
   };
 });

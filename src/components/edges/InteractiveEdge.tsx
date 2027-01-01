@@ -10,7 +10,7 @@ import {
 import { Unlink } from 'lucide-react';
 import type { AppFlowEdge } from '../../types/flowchart';
 import { useFlowStore } from '../../store/useFlowStore';
-import { ACCENT_COLORS, UI_THEMES } from '../../utils/colors';
+import { ACCENT_COLORS, UI_THEMES, hexToRgba, normalizeHex } from '../../utils/colors';
 
 export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
   const {
@@ -23,6 +23,7 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
     targetPosition,
     data,
     style,
+    markerStart,
     markerEnd,
     label,
     selected,
@@ -34,8 +35,10 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const palette = UI_THEMES[uiTheme];
 
-  const edges = useFlowStore(s => s.getActiveBoard().edges);
-  const anchor = labelAnchor(props, edges);
+  const edges = useFlowStore((s) => s.getActiveBoard().edges);
+  const labelPosition = data?.labelPosition ?? 'center';
+  const labelStyle = data?.labelStyle ?? 'mermaid';
+  const anchor = labelAnchor(props, edges, labelPosition);
   const { shift, step } = lineShift(props, edges);
   const labeled = hasLabel(label);
   const block = labeled ? labelBlock(props, edges) : null;
@@ -74,20 +77,31 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
   }) : base;
 
   const isActive = Boolean(hovered || selected);
-  const accentColor = data?.color ? ACCENT_COLORS[data.color]?.hex : undefined;
+  const customHex = normalizeHex(data?.customColor);
+  const accentColor = customHex ?? (data?.color ? ACCENT_COLORS[data.color]?.hex : undefined);
   const activeColor = accentColor ?? palette.selectedEdgeHex;
+  const isThick = data?.lineStyle === 'thick';
+
   let labelX = midX, labelY = midY;
   if (block) {
-    if (sameSide) {
+    if (sameSide && labelPosition === 'center') {
       const own = labelSize(String(label));
       if (sourcePosition === 'right') labelX += own.w / 2 - 10;
       if (sourcePosition === 'bottom') labelY += own.h / 2 - 10;
+    } else if (point) {
+      labelX = point.labelX;
+      labelY = point.labelY;
     } else {
-      labelX = point?.labelX ?? base[1];
-      labelY = point?.labelY ?? base[2];
+      labelX = shift || step ? midX : base[1];
+      labelY = shift || step ? midY : base[2];
     }
     labelY += block.dy;
   }
+
+  labelX += data?.labelOffsetX ?? 0;
+  labelY += data?.labelOffsetY ?? 0;
+
+  const isMermaidLabel = labelStyle === 'mermaid';
 
   return (
     <>
@@ -99,9 +113,14 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
         <BaseEdge
           id={id}
           path={edgePath}
+          markerStart={markerStart}
           markerEnd={markerEnd}
           interactionWidth={28}
-          style={isActive ? { ...style, stroke: activeColor, strokeWidth: 4 } : style}
+          style={
+            isActive
+              ? { ...style, stroke: activeColor, strokeWidth: isThick ? 5 : 4 }
+              : style
+          }
         />
       </g>
 
@@ -125,15 +144,32 @@ export const InteractiveEdge = memo((props: EdgeProps<AppFlowEdge>) => {
                   e.stopPropagation();
                   setSelectedEdgeId(id);
                 }}
-                style={{
-                  backgroundColor: palette.edgeLabelBgHex,
-                  borderColor: isActive ? activeColor : palette.edgeLabelBorderHex,
-                  boxShadow: isActive ? `0 0 0 2px ${activeColor}80` : undefined,
-                  color: palette.edgeLabelTextHex,
-                }}
-                className="relative w-max max-w-[180px] whitespace-pre-wrap break-words text-center leading-[15px] rounded-md border px-2 py-0.5 text-[11px] font-semibold shadow-sm transition"
+                style={
+                  isMermaidLabel
+                    ? {
+                        backgroundColor: hexToRgba(palette.canvasBgHex, 0.9),
+                        borderColor: isActive
+                          ? activeColor
+                          : accentColor
+                          ? hexToRgba(accentColor, 0.45)
+                          : 'transparent',
+                        boxShadow: isActive ? `0 0 0 2px ${activeColor}66` : undefined,
+                        color: accentColor && palette.isLight ? accentColor : palette.edgeLabelTextHex,
+                      }
+                    : {
+                        backgroundColor: palette.edgeLabelBgHex,
+                        borderColor: isActive ? activeColor : palette.edgeLabelBorderHex,
+                        boxShadow: isActive ? `0 0 0 2px ${activeColor}80` : undefined,
+                        color: palette.edgeLabelTextHex,
+                      }
+                }
+                className={
+                  isMermaidLabel
+                    ? 'relative w-max max-w-[180px] whitespace-pre-wrap break-words text-center leading-[15px] rounded border px-1.5 py-0.5 text-[11px] font-semibold transition'
+                    : 'relative w-max max-w-[180px] whitespace-pre-wrap break-words text-center leading-[15px] rounded-md border px-2 py-0.5 text-[11px] font-semibold shadow-sm transition'
+                }
               >
-                {accentColor && (
+                {!isMermaidLabel && accentColor && (
                   <span
                     aria-hidden="true"
                     className="absolute inset-y-1 left-[2px] w-1 rounded-full"

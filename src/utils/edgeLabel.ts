@@ -1,4 +1,4 @@
-import type { AppFlowEdge } from '../types/flowchart';
+import type { AppFlowEdge, EdgeLabelPosition } from '../types/flowchart';
 
 export function hasLabel(label: unknown) {
   return String(label ?? '').trim() !== '';
@@ -50,13 +50,41 @@ export function lineShift(edge: Line, edges: AppFlowEdge[]) {
   return { shift: (i - (n - 1) / 2) * gap, step: i * gap };
 }
 
-type Anchor = 'target' | 'source' | null;
+export type Anchor = 'target' | 'source' | null;
 
-export function labelAnchor(edge: Pick<AppFlowEdge, 'source' | 'target'>, edges: AppFlowEdge[]): Anchor {
+export function labelAnchor(
+  edge: Pick<AppFlowEdge, 'source' | 'target'>,
+  edges: AppFlowEdge[],
+  position: EdgeLabelPosition = 'center'
+): Anchor {
+  if (position === 'center') return null;
+  if (position === 'source') return 'source';
+  if (position === 'target') return 'target';
   const merges = (target: string) => new Set(edges.filter(e => e.target === target && hasLabel(e.label)).map(e => e.source)).size >= 2;
   if (!merges(edge.target)) return 'target';
   return new Set(edges.filter(e => e.source === edge.source && hasLabel(e.label) && merges(e.target)).map(e => e.target)).size >= 2
     ? null : 'source';
+}
+
+function offsetFromSide(
+  x: number,
+  y: number,
+  side: string,
+  size: { w: number; h: number },
+  pad: number
+) {
+  switch (side) {
+    case 'top':
+      return { labelX: x, labelY: y - pad - size.h / 2 };
+    case 'bottom':
+      return { labelX: x, labelY: y + pad + size.h / 2 };
+    case 'left':
+      return { labelX: x - pad - size.w / 2, labelY: y };
+    case 'right':
+      return { labelX: x + pad + size.w / 2, labelY: y };
+    default:
+      return { labelX: x, labelY: y };
+  }
 }
 
 export function placeLabel({
@@ -66,7 +94,7 @@ export function placeLabel({
   sourceSide: string; targetSide: string; anchor: Anchor;
   size: { w: number; h: number };
   sourceSize: { width?: number; height?: number } | undefined;
-}) {
+}): { labelX: number; labelY: number; centerX?: number; centerY?: number } | null {
   if (!anchor) return null;
   // 両端の接続点の張り出しを戻し、ノードの左上同士で前後を判定する。
   const extent = sourceSide === 'right' ? sourceSize?.width : sourceSize?.height;
@@ -83,5 +111,8 @@ export function placeLabel({
       ? { labelX: tx - 18 - size.w / 2, labelY: ty, centerX }
       : { labelX: sx + 12 + size.w / 2, labelY: sy, centerX };
   }
-  return null;
+  // 逆向きや直角接続でも始点寄り・終点寄りを計算する
+  return anchor === 'target'
+    ? offsetFromSide(tx, ty, targetSide, size, 18)
+    : offsetFromSide(sx, sy, sourceSide, size, 14);
 }

@@ -33,6 +33,21 @@ export type AccentColor =
   | 'violet'
   | 'teal';
 
+export type NodeShape = 'rounded' | 'rect' | 'stadium' | 'subroutine' | 'hexagon';
+export type NodeBorderStyle = 'solid' | 'dashed' | 'thick';
+
+export interface NodeCustomColors {
+  fill?: string;       // 背景色 HEX (Mermaid style: fill)
+  headerBg?: string;   // ヘッダー背景色 HEX (省略時は fill から自動算出)
+  stroke?: string;     // 枠線色 HEX (Mermaid style: stroke)
+  textColor?: string;  // 文字色 HEX (Mermaid style: color)
+}
+
+export type EdgeLabelPosition = 'center' | 'source' | 'target' | 'auto';
+export type EdgeLabelStyle = 'card' | 'mermaid';
+export type EdgeLineStyle = 'solid' | 'dashed' | 'thick';
+export type EdgeArrowType = 'arrow' | 'both' | 'none';
+
 export interface FlowNodeData extends Record<string, unknown> {
   kind: FlowNodeKind;
   title: string;
@@ -45,6 +60,9 @@ export interface FlowNodeData extends Record<string, unknown> {
   seasonOrPhase: string;     // 例: "春", "探索フェーズ", "第1章", "昼" など補助時間軸
   routeTag: string;          // 例: "共通", "聖女ルート", "勇者ルート" などノード単位のルートタグ
   color: AccentColor;
+  customColors?: NodeCustomColors;
+  borderStyle?: NodeBorderStyle;
+  shape?: NodeShape;
   // 最小表示（コンパクト折りたたみ）フラグ
   minimized?: boolean;
   branchCollapsed?: boolean;
@@ -69,7 +87,14 @@ export type AppFlowNode = Node<FlowNodeData>;
 export interface FlowEdgeData extends Record<string, unknown> {
   conditionText?: string;
   color?: AccentColor;
+  customColor?: string;
   dashed?: boolean;
+  lineStyle?: EdgeLineStyle;
+  arrowType?: EdgeArrowType;
+  labelPosition?: EdgeLabelPosition;
+  labelOffsetX?: number;
+  labelOffsetY?: number;
+  labelStyle?: EdgeLabelStyle;
 }
 
 export type AppFlowEdge = Edge<FlowEdgeData>;

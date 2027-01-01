@@ -1,6 +1,71 @@
 import { CUSTOM_FIELD_PRESETS } from '../data/presets';
-import type { AppFlowEdge, AppFlowNode, FlowBoard, FlowProject } from '../types/flowchart';
-import { ACCENT_COLORS, NODE_KIND_META } from './colors';
+import type {
+  AppFlowEdge,
+  AppFlowNode,
+  EdgeArrowType,
+  EdgeLabelPosition,
+  EdgeLabelStyle,
+  EdgeLineStyle,
+  FlowBoard,
+  FlowProject,
+  NodeBorderStyle,
+  NodeCustomColors,
+  NodeShape,
+} from '../types/flowchart';
+import { ACCENT_COLORS, NODE_KIND_META, normalizeHex } from './colors';
+
+const NODE_SHAPES: Record<NodeShape, true> = {
+  rounded: true,
+  rect: true,
+  stadium: true,
+  subroutine: true,
+  hexagon: true,
+};
+
+const BORDER_STYLES: Record<NodeBorderStyle, true> = {
+  solid: true,
+  dashed: true,
+  thick: true,
+};
+
+const EDGE_LINE_STYLES: Record<EdgeLineStyle, true> = {
+  solid: true,
+  dashed: true,
+  thick: true,
+};
+
+const EDGE_ARROW_TYPES: Record<EdgeArrowType, true> = {
+  arrow: true,
+  both: true,
+  none: true,
+};
+
+const EDGE_LABEL_POSITIONS: Record<EdgeLabelPosition, true> = {
+  center: true,
+  source: true,
+  target: true,
+  auto: true,
+};
+
+const EDGE_LABEL_STYLES: Record<EdgeLabelStyle, true> = {
+  card: true,
+  mermaid: true,
+};
+
+function sanitizeCustomColors(raw: unknown): NodeCustomColors | undefined {
+  if (!isObject(raw)) return undefined;
+  const fill = normalizeHex(typeof raw.fill === 'string' ? raw.fill : undefined);
+  const headerBg = normalizeHex(typeof raw.headerBg === 'string' ? raw.headerBg : undefined);
+  const stroke = normalizeHex(typeof raw.stroke === 'string' ? raw.stroke : undefined);
+  const textColor = normalizeHex(typeof raw.textColor === 'string' ? raw.textColor : undefined);
+  if (!fill && !headerBg && !stroke && !textColor) return undefined;
+  return {
+    ...(fill ? { fill } : {}),
+    ...(headerBg ? { headerBg } : {}),
+    ...(stroke ? { stroke } : {}),
+    ...(textColor ? { textColor } : {}),
+  };
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -35,7 +100,16 @@ export function normalizeProject(raw: unknown): FlowProject | null {
       const kind = keyOf(NODE_KIND_META, d.kind, 'scene');
       const pos = isObject(node.position) ? node.position : {};
       const values = isObject(d.customValues) ? d.customValues : {};
-      const { branchCollapsed, spoilerMasked, ...rest } = d;
+      const { branchCollapsed, spoilerMasked, customColors, borderStyle, shape, ...rest } = d;
+      const validCustomColors = sanitizeCustomColors(customColors);
+      const validBorderStyle =
+        typeof borderStyle === 'string' && Object.hasOwn(BORDER_STYLES, borderStyle)
+          ? (borderStyle as NodeBorderStyle)
+          : undefined;
+      const validShape =
+        typeof shape === 'string' && Object.hasOwn(NODE_SHAPES, shape)
+          ? (shape as NodeShape)
+          : undefined;
       nodes.push({
         ...node,
         id: node.id,
@@ -49,6 +123,9 @@ export function normalizeProject(raw: unknown): FlowProject | null {
           ...rest, kind,
           ...(branchCollapsed === true && { branchCollapsed }),
           ...(spoilerMasked === true && { spoilerMasked }),
+          ...(validCustomColors && { customColors: validCustomColors }),
+          ...(validBorderStyle && { borderStyle: validBorderStyle }),
+          ...(validShape && { shape: validShape }),
           title: text(d.title), summary: text(d.summary), location: text(d.location),
           timeLabel: text(d.timeLabel), seasonOrPhase: text(d.seasonOrPhase),
           routeTag: text(d.routeTag),
@@ -71,7 +148,49 @@ export function normalizeProject(raw: unknown): FlowProject | null {
       const { id, source, target } = edge;
       if (typeof id === 'string' && typeof source === 'string' && typeof target === 'string' &&
           ids.has(source) && ids.has(target)) {
-        edges.push({ ...edge, id, source, target });
+        const rawData = isObject(edge.data) ? edge.data : undefined;
+        let normalizedData: AppFlowEdge['data'] = undefined;
+        if (rawData) {
+          const customColor = normalizeHex(typeof rawData.customColor === 'string' ? rawData.customColor : undefined);
+          const lineStyle =
+            typeof rawData.lineStyle === 'string' && Object.hasOwn(EDGE_LINE_STYLES, rawData.lineStyle)
+              ? (rawData.lineStyle as EdgeLineStyle)
+              : undefined;
+          const arrowType =
+            typeof rawData.arrowType === 'string' && Object.hasOwn(EDGE_ARROW_TYPES, rawData.arrowType)
+              ? (rawData.arrowType as EdgeArrowType)
+              : undefined;
+          const labelPosition =
+            typeof rawData.labelPosition === 'string' && Object.hasOwn(EDGE_LABEL_POSITIONS, rawData.labelPosition)
+              ? (rawData.labelPosition as EdgeLabelPosition)
+              : undefined;
+          const labelStyle =
+            typeof rawData.labelStyle === 'string' && Object.hasOwn(EDGE_LABEL_STYLES, rawData.labelStyle)
+              ? (rawData.labelStyle as EdgeLabelStyle)
+              : undefined;
+          const labelOffsetX =
+            typeof rawData.labelOffsetX === 'number' && Number.isFinite(rawData.labelOffsetX)
+              ? rawData.labelOffsetX
+              : undefined;
+          const labelOffsetY =
+            typeof rawData.labelOffsetY === 'number' && Number.isFinite(rawData.labelOffsetY)
+              ? rawData.labelOffsetY
+              : undefined;
+          normalizedData = {
+            ...rawData,
+            ...(typeof rawData.color === 'string' && Object.hasOwn(ACCENT_COLORS, rawData.color)
+              ? { color: rawData.color as keyof typeof ACCENT_COLORS }
+              : { color: undefined }),
+            ...(customColor ? { customColor } : { customColor: undefined }),
+            ...(lineStyle ? { lineStyle } : { lineStyle: undefined }),
+            ...(arrowType ? { arrowType } : { arrowType: undefined }),
+            ...(labelPosition ? { labelPosition } : { labelPosition: undefined }),
+            ...(labelStyle ? { labelStyle } : { labelStyle: undefined }),
+            ...(labelOffsetX !== undefined ? { labelOffsetX } : { labelOffsetX: undefined }),
+            ...(labelOffsetY !== undefined ? { labelOffsetY } : { labelOffsetY: undefined }),
+          };
+        }
+        edges.push({ ...edge, id, source, target, ...(normalizedData ? { data: normalizedData } : {}) });
       }
     }
     return {

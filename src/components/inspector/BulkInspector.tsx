@@ -1,6 +1,19 @@
-import type { AccentColor, AppFlowNode, FlowNodeKind, FlowProject } from '../../types/flowchart';
+import type {
+  AccentColor,
+  AppFlowNode,
+  FlowNodeKind,
+  FlowProject,
+  NodeBorderStyle,
+  NodeShape,
+} from '../../types/flowchart';
 import { useFlowStore } from '../../store/useFlowStore';
-import { ACCENT_COLORS, NODE_KIND_META } from '../../utils/colors';
+import {
+  ACCENT_COLORS,
+  MERMAID_COLOR_PRESETS,
+  NODE_KIND_META,
+  NODE_SHAPE_META,
+  hasCustomColors,
+} from '../../utils/colors';
 
 type Props = {
   nodes: AppFlowNode[];
@@ -69,12 +82,63 @@ export function BulkInspector({ nodes, project, panelClass, inputClass, headerBo
         </div>
       </div>
       <div className="space-y-3 overflow-y-auto p-3.5 text-[11px] font-medium">
-        <div>色
-          <div className="mt-1.5 flex gap-2">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span>色・スタイル</span>
+            {nodes.some((n) => hasCustomColors(n.data.customColors)) && (
+              <button
+                type="button"
+                onClick={() => update(ids, { customColors: undefined })}
+                className="text-[10px] font-semibold text-rose-500 hover:underline"
+              >
+                カスタム色リセット
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2">
             {(Object.keys(ACCENT_COLORS) as AccentColor[]).map(c => (
               <button key={c} title={ACCENT_COLORS[c].label} aria-pressed={color === c}
                 className={`h-6 w-6 rounded-full ${color === c ? 'ring-2 ring-indigo-400 ring-offset-1' : ''}`}
-                style={{ backgroundColor: ACCENT_COLORS[c].hex }} onClick={() => update(ids, { color: c })} />
+                style={{ backgroundColor: ACCENT_COLORS[c].hex }}
+                onClick={() => update(ids, { color: c, customColors: undefined })} />
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {MERMAID_COLOR_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                title={preset.label}
+                style={{ backgroundColor: preset.fill, borderColor: preset.stroke }}
+                className="h-5 w-5 rounded-md border-2 hover:scale-110 transition-transform"
+                onClick={() =>
+                  update(ids, {
+                    customColors: {
+                      fill: preset.fill,
+                      stroke: preset.stroke,
+                      textColor: preset.textColor,
+                    },
+                  })
+                }
+              />
+            ))}
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {(
+              [
+                ['solid', '実線枠'],
+                ['dashed', '破線枠'],
+                ['thick', '太線枠'],
+              ] as [NodeBorderStyle, string][]
+            ).map(([val, lbl]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => update(ids, { borderStyle: val })}
+                className="rounded-md border border-slate-500/40 py-1 text-[10px] font-semibold hover:bg-indigo-600 hover:text-white transition"
+              >
+                {lbl}
+              </button>
             ))}
           </div>
         </div>
@@ -92,6 +156,22 @@ export function BulkInspector({ nodes, project, panelClass, inputClass, headerBo
                 {!kind && <option value="" disabled>{mixed}</option>}
                 {(Object.keys(NODE_KIND_META) as FlowNodeKind[]).filter(k => k !== 'lane').map(k =>
                   <option key={k} value={k}>{NODE_KIND_META[k].label}</option>)}
+              </select>
+            </label>
+            <label className="block">ノード形状（Mermaid）
+              <select
+                className={control}
+                value={common(cards.map((n) => n.data.shape ?? 'rounded')) ?? ''}
+                onChange={(e) => update(cardIds, { shape: e.target.value as NodeShape })}
+              >
+                {common(cards.map((n) => n.data.shape ?? 'rounded')) === undefined && (
+                  <option value="" disabled>{mixed}</option>
+                )}
+                {(Object.keys(NODE_SHAPE_META) as NodeShape[]).map((sh) => (
+                  <option key={sh} value={sh}>
+                    {NODE_SHAPE_META[sh].label} {NODE_SHAPE_META[sh].syntax}
+                  </option>
+                ))}
               </select>
             </label>
             {textField('routeTag', 'ルート区分', cards)}

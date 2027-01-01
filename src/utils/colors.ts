@@ -1,4 +1,101 @@
-import type { AccentColor, FlowNodeKind, UiThemeMode } from '../types/flowchart';
+import type {
+  AccentColor,
+  FlowNodeKind,
+  NodeCustomColors,
+  NodeShape,
+  UiThemeMode,
+} from '../types/flowchart';
+
+export interface MermaidColorPreset {
+  id: string;
+  label: string;
+  fill: string;
+  stroke: string;
+  textColor?: string;
+}
+
+export const MERMAID_COLOR_PRESETS: MermaidColorPreset[] = [
+  { id: 'cream', label: 'クリーム', fill: '#fef9c3', stroke: '#ca8a04', textColor: '#422006' },
+  { id: 'mint', label: 'ミント', fill: '#dcfce7', stroke: '#16a34a', textColor: '#14532d' },
+  { id: 'ice', label: 'アイスブルー', fill: '#e0f2fe', stroke: '#0284c7', textColor: '#0c4a6e' },
+  { id: 'lavender', label: 'ラベンダー', fill: '#f3e8ff', stroke: '#9333ea', textColor: '#3b0764' },
+  { id: 'sakura', label: 'サクラ', fill: '#ffe4e6', stroke: '#e11d48', textColor: '#4c0519' },
+  { id: 'peach', label: 'ピーチ', fill: '#ffedd5', stroke: '#ea580c', textColor: '#431407' },
+  { id: 'paper', label: 'ホワイト', fill: '#ffffff', stroke: '#475569', textColor: '#0f172a' },
+  { id: 'charcoal', label: 'チャコール', fill: '#1e293b', stroke: '#94a3b8', textColor: '#f8fafc' },
+  { id: 'crimson', label: 'ダークレッド', fill: '#450a0a', stroke: '#f87171', textColor: '#fef2f2' },
+  { id: 'navy', label: 'ネイビー', fill: '#172554', stroke: '#60a5fa', textColor: '#eff6ff' },
+];
+
+export const NODE_SHAPE_META: Record<
+  NodeShape,
+  { label: string; syntax: string; description: string }
+> = {
+  rounded: { label: '角丸', syntax: '(...)', description: '標準の角丸カード' },
+  rect: { label: '四角', syntax: '[...]', description: 'シャープな角の長方形' },
+  stadium: { label: 'カプセル', syntax: '([...])', description: '開始・終了向けの丸み枠' },
+  subroutine: { label: '二重線', syntax: '[[...]]', description: '別ルート・サブルーチン風' },
+  hexagon: { label: '六角/判定', syntax: '{{...}}', description: '分岐・条件判定向けの強調枠' },
+};
+
+export function normalizeHex(hex?: string): string | undefined {
+  if (!hex) return undefined;
+  const trimmed = hex.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toLowerCase();
+  const short = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (short) {
+    const [r, g, b] = short[1].split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return undefined;
+}
+
+function hexToRgb(hex: string): [number, number, number] | null {
+  const norm = normalizeHex(hex);
+  if (!norm) return null;
+  return [
+    parseInt(norm.slice(1, 3), 16),
+    parseInt(norm.slice(3, 5), 16),
+    parseInt(norm.slice(5, 7), 16),
+  ];
+}
+
+export function isLightHex(hex: string): boolean {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return true;
+  const [r, g, b] = rgb;
+  // W3C 相対輝度の簡易判定
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.58;
+}
+
+export function getContrastTextColor(fillHex: string): string {
+  return isLightHex(fillHex) ? '#0f172a' : '#f8fafc';
+}
+
+export function adjustHexBrightness(hex: string, delta: number): string {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return hex;
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const toHex = (v: number) => clamp(v).toString(16).padStart(2, '0');
+  return `#${toHex(rgb[0] + delta)}${toHex(rgb[1] + delta)}${toHex(rgb[2] + delta)}`;
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return `rgba(100, 116, 139, ${alpha})`;
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+export function hasCustomColors(customColors?: NodeCustomColors): boolean {
+  if (!customColors) return false;
+  return Boolean(
+    normalizeHex(customColors.fill) ||
+      normalizeHex(customColors.headerBg) ||
+      normalizeHex(customColors.stroke) ||
+      normalizeHex(customColors.textColor)
+  );
+}
 
 export interface ColorTheme {
   label: string;

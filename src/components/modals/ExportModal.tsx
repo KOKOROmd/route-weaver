@@ -8,6 +8,7 @@ import {
   Copy,
   Check,
   Download,
+  Upload,
 } from 'lucide-react';
 import { useFlowStore } from '../../store/useFlowStore';
 import { UI_THEMES } from '../../utils/colors';
@@ -16,6 +17,15 @@ import {
   exportBoardAsImage,
   generateProjectMarkdown,
 } from '../../utils/exporters';
+import { parseMermaidFlowchart } from '../../utils/mermaidImport';
+
+const MERMAID_SAMPLE = `flowchart TD
+  A([開始]) -->|探索する| B{分岐：森の入口}
+  B ==>|右の道| C[遺跡を発見]
+  B -.->|引き返す| D([村へ戻る])
+  style A fill:#dcfce7,stroke:#16a34a,color:#14532d
+  style B fill:#fef9c3,stroke:#ca8a04,color:#422006
+  style C fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e`;
 
 interface ExportModalProps {
   canvasWrapperRef: React.RefObject<HTMLDivElement | null>;
@@ -37,12 +47,37 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     [project]
   );
 
+  const importMermaidToActiveBoard = useFlowStore((s) => s.importMermaidToActiveBoard);
+
   const [mdScope, setMdScope] = useState<'active' | 'all'>('all');
   const [spoilerSafe, setSpoilerSafe] = useState(true);
   const [includeMermaid, setIncludeMermaid] = useState(true);
   const [copied, setCopied] = useState(false);
   const [exportingImg, setExportingImg] = useState<'png' | 'svg' | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
+  const [mermaidInput, setMermaidInput] = useState('');
+  const [mermaidImportMode, setMermaidImportMode] = useState<'append' | 'replace'>('append');
+  const [mermaidError, setMermaidError] = useState<string | null>(null);
+
+  const handleMermaidImport = () => {
+    setMermaidError(null);
+    if (!mermaidInput.trim()) {
+      setMermaidError('Mermaidコードを入力してください。');
+      return;
+    }
+    const parsed = parseMermaidFlowchart(mermaidInput);
+    if (parsed.nodes.length === 0) {
+      setMermaidError('読み込めるノードが見つかりませんでした。flowchart TD / LR 形式で入力してください。');
+      return;
+    }
+    importMermaidToActiveBoard({
+      nodes: parsed.nodes,
+      edges: parsed.edges,
+      mode: mermaidImportMode,
+      direction: parsed.direction,
+    });
+    onClose();
+  };
 
   const markdownPreview = useMemo(
     () => generateProjectMarkdown(project, mdScope, includeMermaid, spoilerSafe),
@@ -238,6 +273,70 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               >
                 <Download className="h-3.5 w-3.5" />
                 Markdownを保存 (.md)
+              </button>
+            </div>
+          </div>
+
+          {/* 3. Mermaid コードからインポート */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-amber-300">
+                <Upload className="h-4 w-4" />
+                <span>Mermaid コードから読み込み（style / subgraph / 矢印ラベル対応）</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMermaidInput(MERMAID_SAMPLE);
+                  setMermaidError(null);
+                }}
+                className="rounded-md border border-amber-500/40 bg-amber-950/40 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-900/50 transition"
+              >
+                サンプルを入力
+              </button>
+            </div>
+
+            <textarea
+              value={mermaidInput}
+              onChange={(e) => setMermaidInput(e.target.value)}
+              rows={6}
+              placeholder={`flowchart TD\n  A([開始]) -->|条件| B{分岐}\n  style A fill:#dcfce7,stroke:#16a34a,color:#14532d`}
+              className="w-full rounded-xl border border-slate-800 bg-slate-900/90 p-3 font-mono text-[11px] leading-relaxed text-slate-200 outline-none focus:border-amber-500"
+            />
+
+            {mermaidError && (
+              <div className="text-[11px] text-rose-400">{mermaidError}</div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3 text-slate-300">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="mermaid-import-mode"
+                    checked={mermaidImportMode === 'append'}
+                    onChange={() => setMermaidImportMode('append')}
+                  />
+                  <span>現在のボードに追加</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="mermaid-import-mode"
+                    checked={mermaidImportMode === 'replace'}
+                    onChange={() => setMermaidImportMode('replace')}
+                  />
+                  <span>現在のボードを置換</span>
+                </label>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleMermaidImport}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500 transition"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Mermaidをボードへ読み込む
               </button>
             </div>
           </div>

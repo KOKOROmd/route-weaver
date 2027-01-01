@@ -2,7 +2,14 @@ import { memo } from 'react';
 import { NodeResizer, type NodeProps } from '@xyflow/react';
 import { Layers, Clock, MapPin, Link2, Lock } from 'lucide-react';
 import type { AppFlowNode } from '../../types/flowchart';
-import { ACCENT_COLORS, UI_THEMES } from '../../utils/colors';
+import {
+  ACCENT_COLORS,
+  UI_THEMES,
+  getContrastTextColor,
+  hexToRgba,
+  isLightHex,
+  normalizeHex,
+} from '../../utils/colors';
 import { useFlowStore } from '../../store/useFlowStore';
 
 export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) => {
@@ -14,10 +21,33 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
   const laneLinkTargetLaneId = useFlowStore((s) => s.laneLinkTargetLaneId);
   const startLaneLinkMode = useFlowStore((s) => s.startLaneLinkMode);
 
-  const laneBg = isLight ? theme.lightLaneBg : theme.laneBg;
-  const laneBorder = isLight ? theme.lightLaneBorder : theme.laneBorder;
-  const headerBg = isLight ? theme.lightHeaderBg : theme.headerBg;
-  const badgeText = isLight ? theme.lightBadgeText : theme.badgeText;
+  const customFill = normalizeHex(data.customColors?.fill);
+  const customStroke = normalizeHex(data.customColors?.stroke);
+  const customText = normalizeHex(data.customColors?.textColor);
+
+  const laneBg = customFill
+    ? hexToRgba(customFill, isLight ? 0.22 : 0.16)
+    : isLight
+    ? theme.lightLaneBg
+    : theme.laneBg;
+  const laneBorder = customStroke
+    ? customStroke
+    : isLight
+    ? theme.lightLaneBorder
+    : theme.laneBorder;
+  const headerBg = customFill ? '' : isLight ? theme.lightHeaderBg : theme.headerBg;
+  const headerBgStyle = customFill ? hexToRgba(customFill, isLight ? 0.65 : 0.38) : undefined;
+  const headerTextColor =
+    customText ?? (customFill ? getContrastTextColor(customFill) : undefined);
+  const headerLight = customFill ? isLightHex(customFill) : isLight;
+  const badgeText = headerTextColor ? '' : isLight ? theme.lightBadgeText : theme.badgeText;
+
+  const borderStyleClass =
+    data.borderStyle === 'solid'
+      ? 'border-2 border-solid'
+      : data.borderStyle === 'thick'
+      ? 'border-[3px] border-solid'
+      : 'border-2 border-dashed';
 
   const linkedCount = data.laneLinkedNodeIds?.length ?? 0;
   const isAutoFitActive = linkedCount > 0 && data.laneAutoFit !== false;
@@ -33,7 +63,7 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
           ? '#6366f1'
           : laneBorder,
       }}
-      className={`h-full w-full min-w-[260px] min-h-[160px] rounded-2xl border-2 border-dashed transition-colors flex flex-col justify-between pointer-events-auto ${
+      className={`h-full w-full min-w-[260px] min-h-[160px] rounded-2xl ${borderStyleClass} transition-colors flex flex-col justify-between pointer-events-auto ${
         isPickingLinks ? 'ring-3 ring-sky-400/70 shadow-[0_0_24px_rgba(14,165,233,0.28)]' : ''
       }`}
     >
@@ -51,24 +81,30 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
 
       {/* レーン上部ヘッダー */}
       <div
+        style={{
+          ...(headerBgStyle ? { backgroundColor: headerBgStyle } : {}),
+          ...(headerTextColor ? { color: headerTextColor } : {}),
+        }}
         className={`flex flex-wrap items-center justify-between gap-2 rounded-t-xl px-4 py-2 border-b ${
-          isLight ? 'border-slate-200/80' : 'border-white/10'
+          headerLight ? 'border-slate-200/80' : 'border-white/10'
         } ${headerBg}`}
       >
         <div className="flex items-center gap-2 min-w-0">
           <Layers className={`h-4 w-4 shrink-0 ${badgeText}`} />
           <div className="min-w-0">
             <div
+              style={headerTextColor ? { color: headerTextColor } : undefined}
               className={`truncate text-sm font-bold ${
-                isLight ? 'text-slate-800' : 'text-slate-100'
+                headerTextColor ? '' : isLight ? 'text-slate-800' : 'text-slate-100'
               }`}
             >
               {data.title || '時間軸・ルート枠'}
             </div>
             {data.laneSubtitle && (
               <div
+                style={headerTextColor ? { color: headerTextColor, opacity: 0.82 } : undefined}
                 className={`truncate text-[11px] ${
-                  isLight ? 'text-slate-600' : 'text-slate-300/80'
+                  headerTextColor ? '' : isLight ? 'text-slate-600' : 'text-slate-300/80'
                 }`}
               >
                 {data.laneSubtitle}
