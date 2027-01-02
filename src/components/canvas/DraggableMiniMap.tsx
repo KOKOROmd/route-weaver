@@ -17,6 +17,14 @@ interface MiniMapPos {
 const STORAGE_KEY = 'route-weaver-minimap-pos';
 const COLLAPSED_KEY = 'route-weaver-minimap-collapsed';
 const EDGE_PADDING = 10;
+const OBSTACLE_GAP = 8;
+
+interface ObstacleRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
 
 function loadSavedPos(): MiniMapPos | null {
   try {
@@ -80,12 +88,90 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
       const wrapper = canvasWrapperRef.current;
       const box = containerRef.current;
       if (!wrapper || !box) return next;
-      const maxX = Math.max(EDGE_PADDING, wrapper.clientWidth - box.offsetWidth - EDGE_PADDING);
-      const maxY = Math.max(EDGE_PADDING, wrapper.clientHeight - box.offsetHeight - EDGE_PADDING);
-      return {
-        x: Math.min(Math.max(EDGE_PADDING, next.x), maxX),
-        y: Math.min(Math.max(EDGE_PADDING, next.y), maxY),
-      };
+      const boxW = box.offsetWidth;
+      const boxH = box.offsetHeight;
+      const maxX = Math.max(EDGE_PADDING, wrapper.clientWidth - boxW - EDGE_PADDING);
+      const maxY = Math.max(EDGE_PADDING, wrapper.clientHeight - boxH - EDGE_PADDING);
+      const clampToBounds = (p: MiniMapPos): MiniMapPos => ({
+        x: Math.min(Math.max(EDGE_PADDING, p.x), maxX),
+        y: Math.min(Math.max(EDGE_PADDING, p.y), maxY),
+      });
+
+      const base = clampToBounds(next);
+      if (boxW <= 0 || boxH <= 0) return base;
+
+      const wrapperRect = wrapper.getBoundingClientRect();
+      if (wrapperRect.width <= 0 || wrapperRect.height <= 0) return base;
+
+      const obstacleEls = wrapper.querySelectorAll<HTMLElement>(
+        '[data-minimap-obstacle="true"]'
+      );
+      const obstacles: ObstacleRect[] = [];
+      obstacleEls.forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return;
+        obstacles.push({
+          left: r.left - wrapperRect.left - OBSTACLE_GAP,
+          top: r.top - wrapperRect.top - OBSTACLE_GAP,
+          right: r.right - wrapperRect.left + OBSTACLE_GAP,
+          bottom: r.bottom - wrapperRect.top + OBSTACLE_GAP,
+        });
+      });
+
+      if (obstacles.length === 0) return base;
+
+      const intersects = (p: MiniMapPos, obs: ObstacleRect): boolean =>
+        p.x < obs.right &&
+        p.x + boxW > obs.left &&
+        p.y < obs.bottom &&
+        p.y + boxH > obs.top;
+
+      const intersectsAny = (p: MiniMapPos): boolean =>
+        obstacles.some((obs) => intersects(p, obs));
+
+      if (!intersectsAny(base)) return base;
+
+      // 凡例・操作パネルと重なる場合、上下左右へ押し出した候補（複数障害物の2段階回避を含む）から最も近い有効位置を選ぶ
+      let frontier: MiniMapPos[] = [base];
+      const candidates: MiniMapPos[] = [];
+
+      for (let step = 0; step < 2; step++) {
+        const nextFrontier: MiniMapPos[] = [];
+        for (const pt of frontier) {
+          for (const obs of obstacles) {
+            if (!intersects(pt, obs)) continue;
+            const pushed: MiniMapPos[] = [
+              clampToBounds({ x: obs.right, y: pt.y }),
+              clampToBounds({ x: obs.left - boxW, y: pt.y }),
+              clampToBounds({ x: pt.x, y: obs.bottom }),
+              clampToBounds({ x: pt.x, y: obs.top - boxH }),
+            ];
+            for (const cand of pushed) {
+              if (!intersectsAny(cand)) {
+                candidates.push(cand);
+              } else {
+                nextFrontier.push(cand);
+              }
+            }
+          }
+        }
+        frontier = nextFrontier;
+        if (frontier.length === 0) break;
+      }
+
+      if (candidates.length === 0) return base;
+
+      let best = candidates[0];
+      let bestDistSq = (best.x - base.x) ** 2 + (best.y - base.y) ** 2;
+      for (let i = 1; i < candidates.length; i++) {
+        const c = candidates[i];
+        const dSq = (c.x - base.x) ** 2 + (c.y - base.y) ** 2;
+        if (dSq < bestDistSq) {
+          best = c;
+          bestDistSq = dSq;
+        }
+      }
+      return best;
     },
     [canvasWrapperRef]
   );
@@ -103,9 +189,31 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
       });
     };
     clampCurrent();
-    const observer = new ResizeObserver(clampCurrent);
-    observer.observe(wrapper);
-    return () => observer.disconnect();
+
+    const resizeObserver = new ResizeObserver(clampCurrent);
+    resizeObserver.observe(wrapper);
+    if (containerRef.current) {
+      resizeObserver.observe(containerRef.current);
+    }
+
+    const syncObservedObstacles = () => {
+      wrapper
+        .querySelectorAll<HTMLElement>('[data-minimap-obstacle="true"]')
+        .forEach((el) => resizeObserver.observe(el));
+    };
+    syncObservedObstacles();
+
+    const hostEl = containerRef.current?.parentElement ?? wrapper;
+    const mutationObserver = new MutationObserver(() => {
+      syncObservedObstacles();
+      clampCurrent();
+    });
+    mutationObserver.observe(hostEl, { childList: true });
+
+    return () => {
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+    };
   }, [canvasWrapperRef, clampPos, collapsed]);
 
   useEffect(() => {
@@ -223,7 +331,7 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
     <div
       ref={containerRef}
       style={positionStyle}
-      className={`draggable-minimap-container absolute z-20 overflow-hidden rounded-xl border shadow-xl ${containerThemeClass} ${
+      className={`draggable-minimap-container nopan nodrag absolute z-[25] overflow-hidden rounded-xl border shadow-xl ${containerThemeClass} ${
         isDragging ? 'ring-2 ring-indigo-500/60' : ''
       }`}
     >

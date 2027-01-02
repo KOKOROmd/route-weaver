@@ -943,9 +943,6 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
       style={{ backgroundColor: palette.canvasBgHex }}
       className="relative h-full w-full flex-1 transition-colors duration-200"
     >
-      {/* 左上：折りたたみ可能な自動凡例（使用中のノード種別・線種・SAVE/LOADのみ表示） */}
-      {!exporting && <FlowLegend nodes={viewNodes} edges={styledEdges} />}
-
       {/* ボード間差分（Diff）比較バナー */}
       {!exporting && boardDiff && diffBaseBoard && (
         <div
@@ -1383,47 +1380,55 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
           size={1.4}
           color={palette.gridDotHex}
         />
-        {/* 左下：折りたたみ可能なズーム・ロックコントロール */}
-        <div
-          style={{ left: 15, bottom: 15 }}
-          className="collapsible-controls-shell absolute z-20 flex flex-col items-start gap-1.5 select-none"
-        >
-          {!controlsCollapsed && <Controls />}
-          <button
-            type="button"
-            onClick={toggleControlsCollapsed}
-            title={
-              controlsCollapsed
-                ? 'ズーム・ロック操作バーを表示'
-                : 'ズーム・ロック操作バーを折りたたむ'
-            }
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-semibold shadow-md transition ${
-              palette.isLight
-                ? uiTheme === 'paper'
-                  ? 'border-[#d6d0c0] bg-[#faf7ef]/95 text-stone-700 hover:bg-[#f2ede0]'
-                  : 'border-slate-300 bg-white/95 text-slate-700 hover:bg-slate-100'
-                : 'border-slate-700/80 bg-slate-900/95 text-slate-300 hover:bg-slate-800 hover:text-white'
-            }`}
-          >
-            {controlsCollapsed ? (
-              <>
-                <SlidersHorizontal className="h-3 w-3" />
-                <span>操作</span>
-                <ChevronUp className="h-3 w-3 opacity-70" />
-              </>
-            ) : (
-              <>
-                <ChevronDown className="h-3 w-3 opacity-70" />
-                <span>隠す</span>
-              </>
-            )}
-          </button>
-        </div>
+        {/* 左上：折りたたみ可能な自動凡例（使用中のノード種別・線種・SAVE/LOADのみ表示） */}
+        {!exporting && <FlowLegend nodes={viewNodes} edges={styledEdges} />}
 
-        <DraggableMiniMap
-          canvasWrapperRef={canvasWrapperRef}
-          uiTheme={uiTheme}
-        />
+        {/* 左下：折りたたみ可能なズーム・ロックコントロール */}
+        {!exporting && (
+          <div
+            data-minimap-obstacle="true"
+            style={{ left: 15, bottom: 15 }}
+            className="collapsible-controls-shell nopan nodrag absolute z-20 flex flex-col items-start gap-1.5 select-none"
+          >
+            {!controlsCollapsed && <Controls />}
+            <button
+              type="button"
+              onClick={toggleControlsCollapsed}
+              title={
+                controlsCollapsed
+                  ? 'ズーム・ロック操作バーを表示'
+                  : 'ズーム・ロック操作バーを折りたたむ'
+              }
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-semibold shadow-md transition ${
+                palette.isLight
+                  ? uiTheme === 'paper'
+                    ? 'border-[#d6d0c0] bg-[#faf7ef]/95 text-stone-700 hover:bg-[#f2ede0]'
+                    : 'border-slate-300 bg-white/95 text-slate-700 hover:bg-slate-100'
+                  : 'border-slate-700/80 bg-slate-900/95 text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              {controlsCollapsed ? (
+                <>
+                  <SlidersHorizontal className="h-3 w-3" />
+                  <span>操作</span>
+                  <ChevronUp className="h-3 w-3 opacity-70" />
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3 w-3 opacity-70" />
+                  <span>隠す</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
+        {!exporting && (
+          <DraggableMiniMap
+            canvasWrapperRef={canvasWrapperRef}
+            uiTheme={uiTheme}
+          />
+        )}
       </ReactFlow>
     </div>
   );

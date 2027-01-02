@@ -187,7 +187,8 @@ export const FlowLegend: React.FC<FlowLegendProps> = ({ nodes, edges }) => {
 
   return (
     <div
-      className={`pointer-events-auto absolute left-3 top-3 z-20 max-w-[210px] overflow-hidden rounded-xl border shadow-lg select-none transition-colors ${
+      data-minimap-obstacle="true"
+      className={`nopan nodrag pointer-events-auto absolute left-3 top-3 z-20 max-w-[210px] overflow-hidden rounded-xl border shadow-lg select-none transition-colors ${
         isLight
           ? uiTheme === 'paper'
             ? 'border-[#d6d0c0] bg-[#faf7ef]/95 text-stone-800'
