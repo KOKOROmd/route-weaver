@@ -1,5 +1,7 @@
 import type {
   AccentColor,
+  EdgeCurveStyle,
+  FlowEntityKind,
   FlowNodeKind,
   NodeCustomColors,
   NodeShape,
@@ -36,6 +38,26 @@ export const NODE_SHAPE_META: Record<
   stadium: { label: 'カプセル', syntax: '([...])', description: '開始・終了向けの丸み枠' },
   subroutine: { label: '二重線', syntax: '[[...]]', description: '別ルート・サブルーチン風' },
   hexagon: { label: '六角/判定', syntax: '{{...}}', description: '分岐・条件判定向けの強調枠' },
+};
+
+export const EDGE_CURVE_STYLE_META: Record<
+  EdgeCurveStyle,
+  { label: string; shortLabel: string; description: string }
+> = {
+  smoothstep: { label: '角丸折線', shortLabel: '折線', description: 'フローチャート標準の直角角丸ルート' },
+  bezier: { label: 'ベジェ曲線', shortLabel: '曲線', description: 'なめらかなS字カーブ（相関図・自由配置向け）' },
+  straight: { label: '直線', shortLabel: '直線', description: '最短距離で結ぶシンプルな直線' },
+};
+
+export const ENTITY_KIND_META: Record<
+  FlowEntityKind,
+  { label: string; shortLabel: string; defaultColor: AccentColor; defaultEmoji: string }
+> = {
+  character: { label: '登場人物・キャラクター', shortLabel: '人物', defaultColor: 'indigo', defaultEmoji: '👤' },
+  organization: { label: '組織・陣営・勢力', shortLabel: '組織', defaultColor: 'teal', defaultEmoji: '🏛️' },
+  place: { label: '場所・拠点・マップ', shortLabel: '場所', defaultColor: 'emerald', defaultEmoji: '📍' },
+  concept: { label: '重要アイテム・用語・伏線', shortLabel: '要素/伏線', defaultColor: 'violet', defaultEmoji: '✨' },
+  note: { label: '設定メモ', shortLabel: 'メモ', defaultColor: 'slate', defaultEmoji: '📝' },
 };
 
 export function normalizeHex(hex?: string): string | undefined {

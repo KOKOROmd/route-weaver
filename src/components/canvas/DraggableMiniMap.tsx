@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MiniMap, useReactFlow } from '@xyflow/react';
-import { GripHorizontal, Maximize, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, GripHorizontal, Maximize, RotateCcw } from 'lucide-react';
 import { ACCENT_COLORS, UI_THEMES, normalizeHex } from '../../utils/colors';
 import type { NodeCustomColors, UiThemeMode } from '../../types/flowchart';
 
@@ -15,6 +15,7 @@ interface MiniMapPos {
 }
 
 const STORAGE_KEY = 'route-weaver-minimap-pos';
+const COLLAPSED_KEY = 'route-weaver-minimap-collapsed';
 const EDGE_PADDING = 10;
 
 function loadSavedPos(): MiniMapPos | null {
@@ -22,7 +23,12 @@ function loadSavedPos(): MiniMapPos | null {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<MiniMapPos>;
-    if (typeof parsed.x === 'number' && typeof parsed.y === 'number' && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+    if (
+      typeof parsed.x === 'number' &&
+      typeof parsed.y === 'number' &&
+      Number.isFinite(parsed.x) &&
+      Number.isFinite(parsed.y)
+    ) {
       return { x: parsed.x, y: parsed.y };
     }
   } catch {
@@ -53,6 +59,13 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<MiniMapPos | null>(() => loadSavedPos());
   const [isDragging, setIsDragging] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(COLLAPSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const dragStateRef = useRef<{
     pointerId: number;
@@ -77,11 +90,10 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
     [canvasWrapperRef]
   );
 
-  // キャンバスサイズ変化時（ウィンドウリサイズ・左右パネル開閉時）に画面外へはみ出さないよう補正
   useEffect(() => {
     const wrapper = canvasWrapperRef.current;
     if (!wrapper) return;
-    const observer = new ResizeObserver(() => {
+    const clampCurrent = () => {
       setPos((prev) => {
         if (!prev) return prev;
         const clamped = clampPos(prev);
@@ -89,12 +101,13 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
         savePos(clamped);
         return clamped;
       });
-    });
+    };
+    clampCurrent();
+    const observer = new ResizeObserver(clampCurrent);
     observer.observe(wrapper);
     return () => observer.disconnect();
-  }, [canvasWrapperRef, clampPos]);
+  }, [canvasWrapperRef, clampPos, collapsed]);
 
-  // 初回マウント時に保存位置を現在のキャンバス内にクランプ
   useEffect(() => {
     if (!pos) return;
     const clamped = clampPos(pos);
@@ -168,6 +181,19 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
     fitView({ padding: 0.12, duration: 320, minZoom: 0.05 });
   };
 
+  const handleToggleCollapse = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
   const containerThemeClass =
     uiTheme === 'dark'
       ? 'border-slate-700/80 bg-slate-900 shadow-black/50'
@@ -208,7 +234,9 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
         onPointerCancel={finishDrag}
         onDoubleClick={handleResetPosition}
         title="ドラッグして全体図の位置を移動（ダブルクリックで右下に戻す）"
-        className={`flex items-center justify-between gap-2 border-b px-2 py-1 text-[11px] font-medium select-none ${headerThemeClass} ${
+        className={`flex items-center justify-between gap-2 ${
+          collapsed ? '' : 'border-b'
+        } px-2 py-1 text-[11px] font-medium select-none ${headerThemeClass} ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
       >
@@ -239,25 +267,40 @@ export const DraggableMiniMap: React.FC<DraggableMiniMapProps> = ({
               <RotateCcw className="h-3 w-3" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleToggleCollapse}
+            title={collapsed ? '全体図を展開する' : '全体図を折りたたむ'}
+            className={`rounded p-0.5 transition ${iconBtnClass}`}
+          >
+            {collapsed ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
       </div>
 
-      <MiniMap
-        pannable
-        zoomable
-        style={{
-          position: 'static',
-          margin: 0,
-        }}
-        nodeColor={(node) => {
-          const customColors = node.data?.customColors as NodeCustomColors | undefined;
-          const customHex = normalizeHex(customColors?.fill) ?? normalizeHex(customColors?.stroke);
-          if (customHex) return customHex;
-          const color = (node.data?.color as keyof typeof ACCENT_COLORS) ?? 'indigo';
-          return ACCENT_COLORS[color]?.hex ?? '#6366f1';
-        }}
-        maskColor={palette.minimapMask}
-      />
+      {!collapsed && (
+        <MiniMap
+          pannable
+          zoomable
+          style={{
+            position: 'static',
+            margin: 0,
+          }}
+          nodeColor={(node) => {
+            const customColors = node.data?.customColors as NodeCustomColors | undefined;
+            const customHex =
+              normalizeHex(customColors?.fill) ?? normalizeHex(customColors?.stroke);
+            if (customHex) return customHex;
+            const color = (node.data?.color as keyof typeof ACCENT_COLORS) ?? 'indigo';
+            return ACCENT_COLORS[color]?.hex ?? '#6366f1';
+          }}
+          maskColor={palette.minimapMask}
+        />
+      )}
     </div>
   );
 };

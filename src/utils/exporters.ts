@@ -2,13 +2,26 @@ import { applySpoilers } from './spoiler';
 import { toPng, toSvg } from 'html-to-image';
 import { getNodesBounds, getViewportForBounds } from '@xyflow/react';
 import type {
+  AppDefaults,
   AppFlowEdge,
   AppFlowNode,
   FlowBoard,
   FlowProject,
 } from '../types/flowchart';
-import { ACCENT_COLORS, NODE_KIND_META, normalizeHex } from './colors';
+import { ACCENT_COLORS, ENTITY_KIND_META, NODE_KIND_META, normalizeHex } from './colors';
 import { formatLoadInfo, formatSaveInfo } from './saveInfo';
+import {
+  collectUsedFlowLegendEntries,
+  type FlowLegendEntry,
+} from '../components/canvas/FlowLegend';
+import {
+  createExportJsonString,
+  embedProjectInPngDataUrl,
+  embedProjectInSvgString,
+  parseImportedProjectJson,
+} from './imageEmbed';
+
+export { createExportJsonString, parseImportedProjectJson };
 
 function singleLine(text: string): string {
   return text.replace(/\r\n?|\n/g, ' ');
@@ -70,6 +83,8 @@ export function generateBoardMarkdown(
     board = applySpoilers(board);
     project = { ...project, boards: project.boards.map(applySpoilers) };
   }
+  const entityMap = new Map((project.entities ?? []).map((e) => [e.id, e]));
+
   lines.push(`## ${singleLine(board.name)}`);
   lines.push('');
 
@@ -126,7 +141,6 @@ export function generateBoardMarkdown(
 
       nodeDefMap.set(n.id, formatMermaidNode(safeId, n, fullLabel));
 
-      // カスタム色・枠線スタイルを Mermaid style 記法で出力
       const styleParts: string[] = [];
       const fill = normalizeHex(n.data.customColors?.fill);
       const stroke = normalizeHex(n.data.customColors?.stroke);
@@ -141,7 +155,6 @@ export function generateBoardMarkdown(
       }
     });
 
-    // レーンにリンクされたノードは subgraph で囲む
     const lanes = board.nodes.filter(
       (n) => n.data.kind === 'lane' && (n.data.laneLinkedNodeIds?.length ?? 0) > 0
     );
@@ -225,6 +238,17 @@ export function generateBoardMarkdown(
       lines.push(`- ${attrs.join(' ｜ ')}`);
     }
 
+    const linkedEntities = (n.data.entityIds ?? [])
+      .map((eid) => entityMap.get(eid))
+      .filter((e): e is NonNullable<typeof e> => Boolean(e));
+    if (linkedEntities.length > 0) {
+      lines.push(
+        `- **登場要素（名簿）**: ${linkedEntities
+          .map((e) => `${e.avatarEmoji ? `${e.avatarEmoji}` : ''}${e.name}`)
+          .join('、')}`
+      );
+    }
+
     const saveNumber = n.data.saveNumber?.trim();
     const saveTiming = n.data.saveTiming?.trim();
     if (saveNumber) lines.push(`- **セーブ番号**: ${saveNumber.replace(/\r\n?|\n/g, ' ')}`);
@@ -235,7 +259,6 @@ export function generateBoardMarkdown(
     if (loadNumber) lines.push(`- **ロード番号**: ${loadNumber.replace(/\r\n?|\n/g, ' ')}`);
     if (loadTiming) lines.push(`- **ロードタイミング**: ${loadTiming.replace(/\r\n?|\n/g, ' ')}`);
 
-    // カスタム項目
     for (const cf of project.customFields) {
       const val = n.data.customValues?.[cf.id];
       if (val !== undefined && val !== '' && val !== false) {
@@ -248,7 +271,6 @@ export function generateBoardMarkdown(
       lines.push(`- **内容**: ${n.data.summary.replace(/\r?\n/g, ' ')}`);
     }
 
-    // 接続先
     const outEdges = board.edges.filter((e) => e.source === n.id);
     for (const oe of outEdges) {
       const targetTitle = nodeTitleMap.get(oe.target) ?? oe.target;
@@ -256,7 +278,6 @@ export function generateBoardMarkdown(
       lines.push(`- → 遷移: ${cond}**${singleLine(targetTitle)}**`);
     }
 
-    // 別ボードへのジャンプ接続
     if (n.data.linkedBoardId) {
       const linkedB = project.boards.find((b) => b.id === n.data.linkedBoardId);
       if (linkedB) {
@@ -277,16 +298,39 @@ export function generateBoardMarkdown(
   return lines.join('\n');
 }
 
+export function generateEntityRosterMarkdown(project: FlowProject): string {
+  const entities = project.entities ?? [];
+  if (entities.length === 0) return '';
+  const lines: string[] = [];
+  lines.push('## 登場キャラクター・要素名簿');
+  lines.push('');
+
+  for (const ent of entities) {
+    const kindLabel = ENTITY_KIND_META[ent.kind]?.shortLabel ?? ent.kind;
+    const rubyPart = ent.ruby ? `（${ent.ruby}）` : '';
+    lines.push(
+      `### ${ent.avatarEmoji ? `${ent.avatarEmoji} ` : ''}${ent.name}${rubyPart} [${kindLabel}]`
+    );
+    const attrs: string[] = [];
+    if (ent.affiliation) attrs.push(`**所属**: ${ent.affiliation}`);
+    if (ent.role) attrs.push(`**役割**: ${ent.role}`);
+    if (attrs.length > 0) lines.push(`- ${attrs.join(' ｜ ')}`);
+    if (ent.tagline) lines.push(`- **特徴**: ${ent.tagline}`);
+    if (ent.tags.length > 0) lines.push(`- **タグ**: ${ent.tags.map((t) => `#${t}`).join(' ')}`);
+    if (ent.bio) lines.push(`- **詳細**: ${ent.bio.replace(/\r?\n/g, ' ')}`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
 export function generateProjectMarkdown(
   project: FlowProject,
   scope: 'active' | 'all',
   includeMermaid = true,
-  spoilerSafe = false
+  spoilerSafe = false,
+  includeRoster = true
 ): string {
-  const header: string[] = [
-    `# ${project.name}`,
-    '',
-  ];
+  const header: string[] = [`# ${project.name}`, ''];
   if (project.subtitle) {
     header.push(`> ${project.subtitle}`, '');
   }
@@ -299,6 +343,10 @@ export function generateProjectMarkdown(
   const sections = targetBoards.map((b) =>
     generateBoardMarkdown(project, b, includeMermaid, spoilerSafe)
   );
+
+  if (includeRoster && (project.entities?.length ?? 0) > 0) {
+    sections.push(generateEntityRosterMarkdown(project));
+  }
 
   return [...header, ...sections.join('\n---\n\n').split('\n')].join('\n');
 }
@@ -335,12 +383,141 @@ export function getImageLayout(nodes: AppFlowNode[]) {
   return { width: imageWidth, height: imageHeight, viewport, shrunk: viewport.zoom < 0.25 };
 }
 
+function drawFlowLegendOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  entries: FlowLegendEntry[],
+  canvasWidth: number,
+  canvasHeight: number,
+  pixelRatio: number,
+  isLight: boolean
+) {
+  if (entries.length === 0) return;
+  const s = pixelRatio;
+  const padX = 14 * s;
+  const padY = 10 * s;
+  const rowH = 20 * s;
+  const headerH = 22 * s;
+  const boxW = 196 * s;
+  const boxH = headerH + entries.length * rowH + padY * 2;
+  const margin = 20 * s;
+  const x = canvasWidth - boxW - margin;
+  const y = canvasHeight - boxH - margin;
+
+  ctx.save();
+  ctx.fillStyle = isLight ? 'rgba(255,255,255,0.94)' : 'rgba(15,23,42,0.92)';
+  ctx.strokeStyle = isLight ? '#cbd5e1' : '#334155';
+  ctx.lineWidth = 1.2 * s;
+  ctx.beginPath();
+  ctx.roundRect(x, y, boxW, boxH, 10 * s);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isLight ? '#334155' : '#e2e8f0';
+  ctx.font = `bold ${11 * s}px sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.fillText('凡例', x + padX, y + padY + headerH / 2 - 2 * s);
+
+  ctx.strokeStyle = isLight ? '#e2e8f0' : '#1e293b';
+  ctx.beginPath();
+  ctx.moveTo(x + padX, y + padY + headerH);
+  ctx.lineTo(x + boxW - padX, y + padY + headerH);
+  ctx.stroke();
+
+  entries.forEach((entry, idx) => {
+    const ry = y + padY + headerH + idx * rowH + rowH / 2 + 2 * s;
+    const lx1 = x + padX;
+    const lx2 = x + padX + 24 * s;
+
+    ctx.save();
+    if (entry.entryType === 'node' || entry.entryType === 'badge') {
+      ctx.fillStyle =
+        entry.entryType === 'badge' ? entry.colorHex : `${entry.colorHex}33`;
+      ctx.strokeStyle = entry.colorHex;
+      ctx.lineWidth = 1.8 * s;
+      ctx.beginPath();
+      ctx.roundRect(lx1, ry - 6 * s, 22 * s, 12 * s, 3 * s);
+      ctx.fill();
+      if (entry.entryType === 'node') ctx.stroke();
+    } else {
+      ctx.strokeStyle = entry.colorHex;
+      ctx.lineWidth = (entry.lineStyle === 'thick' ? 3.2 : 2.0) * s;
+      ctx.setLineDash(entry.lineStyle === 'dashed' ? [4 * s, 2.5 * s] : []);
+      ctx.beginPath();
+      ctx.moveTo(lx1, ry);
+      ctx.lineTo(lx2, ry);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.fillStyle = isLight ? '#1e293b' : '#f1f5f9';
+    ctx.font = `500 ${11 * s}px sans-serif`;
+    ctx.fillText(entry.label, lx2 + 10 * s, ry);
+  });
+
+  ctx.restore();
+}
+
+function buildFlowLegendSvgSnippet(
+  entries: FlowLegendEntry[],
+  imageWidth: number,
+  imageHeight: number,
+  isLight: boolean
+): string {
+  if (entries.length === 0) return '';
+  const padX = 14;
+  const padY = 10;
+  const rowH = 20;
+  const headerH = 22;
+  const boxW = 196;
+  const boxH = headerH + entries.length * rowH + padY * 2;
+  const x = imageWidth - boxW - 20;
+  const y = imageHeight - boxH - 20;
+  const bg = isLight ? 'rgba(255,255,255,0.94)' : 'rgba(15,23,42,0.92)';
+  const border = isLight ? '#cbd5e1' : '#334155';
+  const titleColor = isLight ? '#334155' : '#e2e8f0';
+  const textColor = isLight ? '#1e293b' : '#f1f5f9';
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const rows = entries
+    .map((entry, idx) => {
+      const ry = y + padY + headerH + idx * rowH + rowH / 2 + 2;
+      const lx1 = x + padX;
+      const lx2 = x + padX + 24;
+      let sym = '';
+      if (entry.entryType === 'node') {
+        sym = `<rect x="${lx1}" y="${ry - 6}" width="22" height="12" rx="3" fill="${entry.colorHex}33" stroke="${entry.colorHex}" stroke-width="1.8" />`;
+      } else if (entry.entryType === 'badge') {
+        sym = `<rect x="${lx1}" y="${ry - 6}" width="22" height="12" rx="3" fill="${entry.colorHex}" />`;
+      } else {
+        const sw = entry.lineStyle === 'thick' ? 3.2 : 2.0;
+        const dash = entry.lineStyle === 'dashed' ? ' stroke-dasharray="4 2.5"' : '';
+        sym = `<line x1="${lx1}" y1="${ry}" x2="${lx2}" y2="${ry}" stroke="${entry.colorHex}" stroke-width="${sw}"${dash} />`;
+      }
+      return `${sym}<text x="${lx2 + 10}" y="${ry + 4}" font-size="11" font-family="sans-serif" fill="${textColor}">${esc(entry.label)}</text>`;
+    })
+    .join('');
+
+  return `<g>
+    <rect x="${x}" y="${y}" width="${boxW}" height="${boxH}" rx="10" fill="${bg}" stroke="${border}" stroke-width="1.2" />
+    <text x="${x + padX}" y="${y + padY + 13}" font-size="11" font-weight="bold" font-family="sans-serif" fill="${titleColor}">凡例</text>
+    ${rows}
+  </g>`;
+}
+
 export async function exportBoardAsImage(
   canvasWrapperEl: HTMLElement,
   nodes: AppFlowNode[],
   filenameBase: string,
   format: 'png' | 'svg',
-  backgroundColor = '#020617'
+  backgroundColor = '#020617',
+  optionsExtra?: {
+    edges?: AppFlowEdge[];
+    defaults?: Pick<AppDefaults, 'edgeLineStyle'>;
+    includeLegend?: boolean;
+    isLight?: boolean;
+    embedProject?: FlowProject;
+  }
 ): Promise<void> {
   const viewportEl = canvasWrapperEl.querySelector(
     '.react-flow__viewport'
@@ -350,11 +527,12 @@ export async function exportBoardAsImage(
   }
 
   const { width: imageWidth, height: imageHeight, viewport } = getImageLayout(nodes);
+  const pixelRatio = format === 'png' ? 2 : 1;
   const options = {
     backgroundColor,
     width: imageWidth,
     height: imageHeight,
-    pixelRatio: format === 'png' ? 2 : 1,
+    pixelRatio,
     style: {
       width: `${imageWidth}px`,
       height: `${imageHeight}px`,
@@ -362,10 +540,78 @@ export async function exportBoardAsImage(
     },
   };
 
-  const dataUrl =
+  let dataUrl =
     format === 'png'
       ? await toPng(viewportEl, options)
       : await toSvg(viewportEl, options);
+
+  const legendEntries =
+    optionsExtra?.includeLegend !== false && optionsExtra?.edges
+      ? collectUsedFlowLegendEntries(nodes, optionsExtra.edges, optionsExtra.defaults)
+      : [];
+
+  if (legendEntries.length > 0) {
+    const isLight = Boolean(optionsExtra?.isLight);
+    if (format === 'png') {
+      dataUrl = await new Promise<string>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(dataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0);
+          drawFlowLegendOnCanvas(
+            ctx,
+            legendEntries,
+            canvas.width,
+            canvas.height,
+            pixelRatio,
+            isLight
+          );
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
+    } else if (format === 'svg' && dataUrl.startsWith('data:image/svg+xml')) {
+      try {
+        const commaIdx = dataUrl.indexOf(',');
+        const header = dataUrl.slice(0, commaIdx + 1);
+        const body = decodeURIComponent(dataUrl.slice(commaIdx + 1));
+        const snippet = buildFlowLegendSvgSnippet(
+          legendEntries,
+          imageWidth,
+          imageHeight,
+          isLight
+        );
+        const updated = body.replace(/<\/svg>\s*$/i, `${snippet}</svg>`);
+        dataUrl = header + encodeURIComponent(updated);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (optionsExtra?.embedProject) {
+    if (format === 'png') {
+      dataUrl = embedProjectInPngDataUrl(dataUrl, optionsExtra.embedProject);
+    } else if (format === 'svg' && dataUrl.startsWith('data:image/svg+xml')) {
+      try {
+        const commaIdx = dataUrl.indexOf(',');
+        const header = dataUrl.slice(0, commaIdx + 1);
+        const body = decodeURIComponent(dataUrl.slice(commaIdx + 1));
+        const updated = embedProjectInSvgString(body, optionsExtra.embedProject);
+        dataUrl = header + encodeURIComponent(updated);
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   const a = document.createElement('a');
   a.href = dataUrl;

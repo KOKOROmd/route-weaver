@@ -20,10 +20,15 @@ import {
   Plus,
   Scan,
   RefreshCw,
+  Users,
+  ImagePlus,
+  X,
 } from 'lucide-react';
 import { useFlowStore } from '../../store/useFlowStore';
 import {
   ACCENT_COLORS,
+  EDGE_CURVE_STYLE_META,
+  ENTITY_KIND_META,
   MERMAID_COLOR_PRESETS,
   NODE_KIND_META,
   NODE_SHAPE_META,
@@ -34,13 +39,50 @@ import {
 import type {
   AccentColor,
   EdgeArrowType,
+  EdgeCurveStyle,
   EdgeLabelPosition,
   EdgeLabelStyle,
   EdgeLineStyle,
+  ExternalModuleRef,
+  FlowEntityKind,
   FlowNodeKind,
   NodeBorderStyle,
   NodeShape,
 } from '../../types/flowchart';
+
+const EMOJI_SUGGESTIONS = [
+  '🧭', '⚔️', '🌙', '✨', '🛡️', '👑', '🔮', '📖', '🎭', '🔥',
+  '❄️', '🌿', '🏛️', '🏰', '📍', '💎', '👤', '🗝️', '🏫', '🏠',
+];
+
+function resizeAvatarFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 160;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas context unavailable'));
+          return;
+        }
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => reject(new Error('画像の読み込みに失敗しました'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('ファイルの読み込みに失敗しました'));
+    reader.readAsDataURL(file);
+  });
+}
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   const closed = useFlowStore(s => s.ui.closedSections);
@@ -103,7 +145,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   const selectedNodeId = useFlowStore((s) => s.selectedNodeId);
   const selectedEdgeId = useFlowStore((s) => s.selectedEdgeId);
+  const selectedEntityId = useFlowStore((s) => s.selectedEntityId);
+  const setSelectedEntityId = useFlowStore((s) => s.setSelectedEntityId);
 
+  const createEntity = useFlowStore((s) => s.createEntity);
+  const updateEntity = useFlowStore((s) => s.updateEntity);
+  const deleteEntity = useFlowStore((s) => s.deleteEntity);
+  const toggleEntityOnNodes = useFlowStore((s) => s.toggleEntityOnNodes);
   const updateNodeData = useFlowStore((s) => s.updateNodeData);
   const toggleNodeMinimized = useFlowStore((s) => s.toggleNodeMinimized);
   const duplicateNode = useFlowStore((s) => s.duplicateNode);
@@ -121,12 +169,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const toggleNodeInLane = useFlowStore((s) => s.toggleNodeInLane);
   const setLaneLinkedNodes = useFlowStore((s) => s.setLaneLinkedNodes);
   const linkNodesInsideLane = useFlowStore((s) => s.linkNodesInsideLane);
+  const autoLinkLaneByAttributes = useFlowStore((s) => s.autoLinkLaneByAttributes);
   const fitLaneToLinkedNodes = useFlowStore((s) => s.fitLaneToLinkedNodes);
   const setLaneAutoFit = useFlowStore((s) => s.setLaneAutoFit);
+  const toggleLaneCollapsed = useFlowStore((s) => s.toggleLaneCollapsed);
 
   const [chosenTargetId, setQuickConnectTargetId] = useState('');
   const [quickConnectLabel, setQuickConnectLabel] = useState('');
   const [quickLaneNodeId, setQuickLaneNodeId] = useState('');
+  const [entityTagInput, setEntityTagInput] = useState('');
+  const [newEntityNameQuick, setNewEntityNameQuick] = useState('');
+  const [extRefModule, setExtRefModule] = useState<ExternalModuleRef['module']>('ecomap');
+  const [extRefLabel, setExtRefLabel] = useState('');
 
   const setSpoiler = useFlowStore(s => s.setSpoiler);
   const applySpoilerChange = useFlowStore(s => s.applySpoilerChange);
@@ -216,6 +270,322 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         onOpenCustomFields={onOpenCustomFields}
         onOpenDefaultsSettings={onOpenDefaultsSettings}
       />
+    );
+  }
+
+  // 0) 名簿エンティティ（登場人物・場所・要素マスター）選択時の編集パネル
+  const selectedEntity = selectedEntityId
+    ? (project.entities ?? []).find((e) => e.id === selectedEntityId) ?? null
+    : null;
+  if (selectedEntity && !selectedNode && !selectedEdge) {
+    const appearingScenes: { boardId: string; boardName: string; nodeId: string; title: string }[] = [];
+    for (const b of boards) {
+      for (const n of b.nodes) {
+        if (n.data.kind !== 'lane' && !n.data.spoilerMasked && n.data.entityIds?.includes(selectedEntity.id)) {
+          appearingScenes.push({
+            boardId: b.id,
+            boardName: b.name,
+            nodeId: n.id,
+            title: n.data.title || '無題',
+          });
+        }
+      }
+    }
+
+    const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const dataUrl = await resizeAvatarFile(file);
+        updateEntity(selectedEntity.id, { avatarDataUrl: dataUrl });
+      } catch (err) {
+        alert(err instanceof Error ? err.message : '画像の処理に失敗しました');
+      }
+      e.target.value = '';
+    };
+
+    const handleAddEntityTag = () => {
+      const clean = entityTagInput.trim().replace(/^#/, '');
+      if (!clean) return;
+      if (!selectedEntity.tags.includes(clean)) {
+        updateEntity(selectedEntity.id, { tags: [...selectedEntity.tags, clean] });
+      }
+      setEntityTagInput('');
+    };
+
+    return (
+      <aside className={`flex h-full w-80 shrink-0 flex-col border-l transition-colors ${panelClass}`}>
+        <div className={`flex items-center justify-between border-b px-3.5 py-2.5 ${headerBorderClass}`}>
+          <div className="flex items-center gap-1.5">
+            <Users className="h-4 w-4 text-indigo-500" />
+            <span className="text-xs font-bold">名簿キャラクター・要素設定</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (confirm(`「${selectedEntity.name}」を名簿から削除しますか？`)) {
+                  deleteEntity(selectedEntity.id);
+                }
+              }}
+              title="名簿から削除"
+              className="rounded-md p-1.5 text-rose-500 hover:bg-rose-500/15 transition"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedEntityId(null)}
+              title="閉じる"
+              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-500/15 transition"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5 text-xs">
+          {/* アバター画像・絵文字・カラー */}
+          <div className={`rounded-xl border p-3 space-y-2.5 ${subBoxClass}`}>
+            <div className="flex items-center gap-3">
+              <div
+                style={{ borderColor: ACCENT_COLORS[selectedEntity.color]?.hex }}
+                className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-slate-800/40 text-2xl font-bold"
+              >
+                {selectedEntity.avatarDataUrl ? (
+                  <img
+                    src={selectedEntity.avatarDataUrl}
+                    alt={selectedEntity.name}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  selectedEntity.avatarEmoji || selectedEntity.name[0] || '?'
+                )}
+              </div>
+              <div className="flex-1 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500 transition">
+                    <ImagePlus className="h-3 w-3" />
+                    画像設定
+                    <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
+                  </label>
+                  {selectedEntity.avatarDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateEntity(selectedEntity.id, { avatarDataUrl: undefined })}
+                      className="rounded-lg border border-rose-500/40 px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
+                    >
+                      解除
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {EMOJI_SUGGESTIONS.slice(0, 10).map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() =>
+                        updateEntity(selectedEntity.id, {
+                          avatarEmoji: em,
+                          avatarDataUrl: undefined,
+                        })
+                      }
+                      className="rounded px-1 py-0.5 text-xs hover:bg-indigo-500/20"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <select
+                value={selectedEntity.kind}
+                onChange={(e) =>
+                  updateEntity(selectedEntity.id, {
+                    kind: e.target.value as FlowEntityKind,
+                  })
+                }
+                className={`rounded-lg border px-2 py-1 text-[11px] outline-none ${inputClass}`}
+              >
+                {(Object.keys(ENTITY_KIND_META) as FlowEntityKind[]).map((k) => (
+                  <option key={k} value={k}>
+                    {ENTITY_KIND_META[k].label}
+                  </option>
+                ))}
+              </select>
+              <div className="flex items-center gap-1">
+                {(Object.keys(ACCENT_COLORS) as AccentColor[]).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => updateEntity(selectedEntity.id, { color: c })}
+                    style={{ backgroundColor: ACCENT_COLORS[c].hex }}
+                    className={`h-4 w-4 rounded-full transition ${
+                      selectedEntity.color === c
+                        ? 'scale-115 ring-2 ring-indigo-500'
+                        : 'opacity-65 hover:opacity-100'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <div>
+              <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                名前 / 名称
+              </label>
+              <input
+                type="text"
+                value={selectedEntity.name}
+                onChange={(e) => updateEntity(selectedEntity.id, { name: e.target.value })}
+                className={`w-full rounded-lg border px-2.5 py-1.5 font-semibold outline-none ${inputClass}`}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                  ふりがな / 通称
+                </label>
+                <input
+                  type="text"
+                  value={selectedEntity.ruby}
+                  onChange={(e) => updateEntity(selectedEntity.id, { ruby: e.target.value })}
+                  className={`w-full rounded-lg border px-2 py-1.5 outline-none ${inputClass}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                  所属 / 陣営
+                </label>
+                <input
+                  type="text"
+                  value={selectedEntity.affiliation}
+                  onChange={(e) =>
+                    updateEntity(selectedEntity.id, { affiliation: e.target.value })
+                  }
+                  className={`w-full rounded-lg border px-2 py-1.5 outline-none ${inputClass}`}
+                />
+              </div>
+            </div>
+            <div>
+              <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                役割 / 立場
+              </label>
+              <input
+                type="text"
+                value={selectedEntity.role}
+                onChange={(e) => updateEntity(selectedEntity.id, { role: e.target.value })}
+                className={`w-full rounded-lg border px-2.5 py-1.5 outline-none ${inputClass}`}
+              />
+            </div>
+            <div>
+              <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                一言キャッチコピー・特徴
+              </label>
+              <input
+                type="text"
+                value={selectedEntity.tagline}
+                onChange={(e) => updateEntity(selectedEntity.id, { tagline: e.target.value })}
+                className={`w-full rounded-lg border px-2.5 py-1.5 outline-none ${inputClass}`}
+              />
+            </div>
+            <div>
+              <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                詳細設定・メモ
+              </label>
+              <textarea
+                rows={4}
+                value={selectedEntity.bio}
+                onChange={(e) => updateEntity(selectedEntity.id, { bio: e.target.value })}
+                className={`w-full rounded-lg border px-2.5 py-1.5 outline-none resize-y ${inputClass}`}
+              />
+            </div>
+
+            {/* タグ */}
+            <div className="space-y-1">
+              <label className={`block text-[11px] font-semibold ${labelTextClass}`}>タグ</label>
+              <div className="flex flex-wrap gap-1">
+                {selectedEntity.tags.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10.5px] font-medium text-indigo-300"
+                  >
+                    #{t}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateEntity(selectedEntity.id, {
+                          tags: selectedEntity.tags.filter((x) => x !== t),
+                        })
+                      }
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex gap-1">
+                <input
+                  type="text"
+                  value={entityTagInput}
+                  onChange={(e) => setEntityTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      handleAddEntityTag();
+                    }
+                  }}
+                  placeholder="タグを入力してEnter..."
+                  className={`flex-1 rounded-lg border px-2 py-1 text-[11px] outline-none ${inputClass}`}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddEntityTag}
+                  className="rounded-lg bg-indigo-600 px-2 py-1 text-white hover:bg-indigo-500"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 登場シーン一覧 */}
+          <div className={`rounded-xl border p-3 space-y-2 ${subBoxClass}`}>
+            <div className="text-[11px] font-bold">
+              登場しているシーン ({appearingScenes.length}件)
+            </div>
+            {appearingScenes.length === 0 ? (
+              <p className="text-[10.5px] text-slate-400">
+                まだシーンに紐づけられていません。左パネルの名簿からカードへドラッグ＆ドロップするか、シーン編集画面で追加できます。
+              </p>
+            ) : (
+              <div className="space-y-1 max-h-40 overflow-y-auto">
+                {appearingScenes.map((sc) => (
+                  <button
+                    key={`${sc.boardId}_${sc.nodeId}`}
+                    type="button"
+                    onClick={() => setActiveBoard(sc.boardId, sc.nodeId)}
+                    className={`flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-left text-[11px] transition ${
+                      isLight
+                        ? 'border-slate-200 bg-white hover:border-indigo-400'
+                        : 'border-slate-800 bg-slate-900 hover:border-indigo-500'
+                    }`}
+                  >
+                    <span className="truncate font-medium">{sc.title}</span>
+                    <span className="shrink-0 text-[10px] text-indigo-400">
+                      {sc.boardName}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </aside>
     );
   }
 
@@ -350,21 +720,53 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
 
             {isLane ? (
-              <div>
-                <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
-                  サブタイトル・補足
-                </label>
-                <input
-                  type="text"
-                  value={data.laneSubtitle ?? ''}
-                  onChange={(e) =>
-                    updateNodeData(selectedNode.id, {
-                      laneSubtitle: e.target.value,
-                    })
-                  }
-                  placeholder="例: 導入フェーズ・自由行動パート"
-                  className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
-                />
+              <div className="space-y-2">
+                <div>
+                  <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                    サブタイトル・補足
+                  </label>
+                  <input
+                    type="text"
+                    value={data.laneSubtitle ?? ''}
+                    onChange={(e) =>
+                      updateNodeData(selectedNode.id, {
+                        laneSubtitle: e.target.value,
+                      })
+                    }
+                    placeholder="例: 導入フェーズ・自由行動パート"
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                  />
+                </div>
+                <div>
+                  <label className={`block text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                    ルート区分タグ（自動リンクの基準）
+                  </label>
+                  <input
+                    type="text"
+                    list="route-tag-suggestions"
+                    value={data.routeTag}
+                    onChange={(e) =>
+                      updateNodeData(selectedNode.id, { routeTag: e.target.value })
+                    }
+                    placeholder="例: 共通 / 聖女ルート"
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => toggleLaneCollapsed(selectedNode.id)}
+                  className={`w-full rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    data.laneCollapsed
+                      ? 'border-amber-500 bg-amber-500/20 text-amber-300'
+                      : isLight
+                      ? 'border-slate-300 bg-white text-slate-700 hover:border-indigo-400'
+                      : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-indigo-400'
+                  }`}
+                >
+                  {data.laneCollapsed
+                    ? '折りたたみを展開する'
+                    : '枠を折りたたんで集約エッジ表示にする'}
+                </button>
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2">
@@ -695,7 +1097,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 )}
               </div>
 
-              {/* キャンバス選択 & 枠内自動取込ボタン */}
+              {/* キャンバス選択 & 枠内自動取込 & 属性一致一括リンクボタン */}
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
@@ -723,6 +1125,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   枠内のノード取込
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => autoLinkLaneByAttributes(selectedNode.id)}
+                title="この枠と同じルート区分・時間・季節/章・場所を持つノードを一括リンクします"
+                className="w-full rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-500 transition"
+              >
+                同じルート・時間・場所のノードを一括リンク
+              </button>
 
               {/* リストから個別追加 */}
               {unlinkedCardNodes.length > 0 && (
@@ -1363,6 +1773,165 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </Section>
           )}
 
+          {/* 登場キャラ・場所・要素（共通名簿リンク）＆ 外部参照 */}
+          {!isLane && (
+            <Section title="登場名簿・外部参照">
+              <div className={`rounded-xl border p-3 space-y-2.5 ${subBoxClass}`}>
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold">
+                    <Users className="h-3.5 w-3.5 text-indigo-500" />
+                    登場キャラクター・要素（名簿）
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    {(data.entityIds ?? []).length}件参加
+                  </span>
+                </div>
+
+                {(project.entities ?? []).length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {(project.entities ?? []).map((ent) => {
+                      const active = Boolean(data.entityIds?.includes(ent.id));
+                      return (
+                        <button
+                          key={ent.id}
+                          type="button"
+                          onClick={() => toggleEntityOnNodes(selectedNode.id, ent.id)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-600 text-white'
+                              : isLight
+                              ? 'border-slate-300 bg-white text-slate-700 hover:border-indigo-400'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-indigo-400'
+                          }`}
+                        >
+                          <span>{ent.avatarEmoji || ent.name[0]}</span>
+                          <span className="max-w-[96px] truncate">{ent.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-[10.5px] text-slate-400">
+                    名簿にキャラクターや重要アイテムを登録すると、複数ルート間で共有・バッジ表示できます。
+                  </p>
+                )}
+
+                <div className="flex gap-1 pt-0.5">
+                  <input
+                    type="text"
+                    value={newEntityNameQuick}
+                    onChange={(e) => setNewEntityNameQuick(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        !e.nativeEvent.isComposing &&
+                        newEntityNameQuick.trim()
+                      ) {
+                        e.preventDefault();
+                        const created = createEntity('character', {
+                          name: newEntityNameQuick.trim(),
+                        });
+                        toggleEntityOnNodes(selectedNode.id, created.id, true);
+                        setNewEntityNameQuick('');
+                      }
+                    }}
+                    placeholder="新しい登場人物・要素名を追加..."
+                    className={`flex-1 rounded-lg border px-2 py-1 text-[11px] outline-none ${inputClass}`}
+                  />
+                  <button
+                    type="button"
+                    disabled={!newEntityNameQuick.trim()}
+                    onClick={() => {
+                      if (!newEntityNameQuick.trim()) return;
+                      const created = createEntity('character', {
+                        name: newEntityNameQuick.trim(),
+                      });
+                      toggleEntityOnNodes(selectedNode.id, created.id, true);
+                      setNewEntityNameQuick('');
+                    }}
+                    className="rounded-lg bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-40 transition"
+                  >
+                    +登録
+                  </button>
+                </div>
+
+                {/* 外部モジュール参照（ExternalModuleRef：エコマップ・年表・Wiki連携用） */}
+                <div className="border-t border-slate-700/30 pt-2 space-y-1.5">
+                  <div className="text-[10.5px] font-semibold text-slate-400">
+                    外部ツール参照メモ（エコマップ・年表・Wiki）
+                  </div>
+                  {(data.externalRefs ?? []).map((ref) => (
+                    <div
+                      key={ref.id}
+                      className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] ${
+                        isLight
+                          ? 'border-slate-200 bg-white'
+                          : 'border-slate-800 bg-slate-900'
+                      }`}
+                    >
+                      <span className="truncate">
+                        <strong className="text-indigo-400">[{ref.module}]</strong>{' '}
+                        {ref.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateNodeData(selectedNode.id, {
+                            externalRefs: (data.externalRefs ?? []).filter(
+                              (r) => r.id !== ref.id
+                            ),
+                          })
+                        }
+                        className="text-slate-400 hover:text-rose-400"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex gap-1">
+                    <select
+                      value={extRefModule}
+                      onChange={(e) =>
+                        setExtRefModule(e.target.value as ExternalModuleRef['module'])
+                      }
+                      className={`rounded-lg border px-1.5 py-1 text-[10.5px] outline-none ${inputClass}`}
+                    >
+                      <option value="ecomap">エコマップ</option>
+                      <option value="timeline">年表</option>
+                      <option value="wiki">設定Wiki</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={extRefLabel}
+                      onChange={(e) => setExtRefLabel(e.target.value)}
+                      placeholder="参照先マップ・イベント名"
+                      className={`min-w-0 flex-1 rounded-lg border px-2 py-1 text-[10.5px] outline-none ${inputClass}`}
+                    />
+                    <button
+                      type="button"
+                      disabled={!extRefLabel.trim()}
+                      onClick={() => {
+                        if (!extRefLabel.trim()) return;
+                        const nextRef: ExternalModuleRef = {
+                          id: `xref_${Date.now()}`,
+                          module: extRefModule,
+                          label: extRefLabel.trim(),
+                        };
+                        updateNodeData(selectedNode.id, {
+                          externalRefs: [...(data.externalRefs ?? []), nextRef],
+                        });
+                        setExtRefLabel('');
+                      }}
+                      className="rounded-lg bg-slate-700 px-2 py-1 text-white hover:bg-indigo-600 disabled:opacity-40 transition"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </Section>
+          )}
+
           {/* カスタム項目入力エリア */}
           {!isLane && (
             <Section title="カスタム項目">
@@ -1476,6 +2045,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       (selectedEdge.data?.dashed ? 'dashed' : defaults.edgeLineStyle);
     const edgeArrowType: EdgeArrowType =
       selectedEdge.data?.arrowType ?? defaults.edgeArrowType;
+    const edgeCurveStyle: EdgeCurveStyle =
+      selectedEdge.data?.curveStyle ?? defaults.edgeCurveStyle;
     const edgeCustomHex = normalizeHex(selectedEdge.data?.customColor);
     const offsetX = selectedEdge.data?.labelOffsetX ?? 0;
     const offsetY = selectedEdge.data?.labelOffsetY ?? 0;
@@ -1487,7 +2058,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const hasCustomLineOverride =
       selectedEdge.data?.lineStyle !== undefined ||
       selectedEdge.data?.dashed !== undefined ||
-      selectedEdge.data?.arrowType !== undefined;
+      selectedEdge.data?.arrowType !== undefined ||
+      selectedEdge.data?.curveStyle !== undefined;
 
     return (
       <aside className={`flex h-full w-80 shrink-0 flex-col border-l transition-colors ${panelClass}`}>
@@ -1682,6 +2254,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       updateEdgeProps(selectedEdge.id, {
                         lineStyle: null,
                         arrowType: null,
+                        curveStyle: null,
                       })
                     }
                     className="text-[10px] font-semibold text-rose-500 hover:underline"
@@ -1745,6 +2318,33 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     }`}
                   >
                     {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className={`text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                線の軌道（カーブ形状）
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(Object.keys(EDGE_CURVE_STYLE_META) as EdgeCurveStyle[]).map((cs) => (
+                  <button
+                    key={cs}
+                    type="button"
+                    title={EDGE_CURVE_STYLE_META[cs].description}
+                    onClick={() =>
+                      updateEdgeProps(selectedEdge.id, { curveStyle: cs })
+                    }
+                    className={`rounded-md border py-1 text-[10px] font-semibold transition ${
+                      edgeCurveStyle === cs
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : isLight
+                        ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {EDGE_CURVE_STYLE_META[cs].shortLabel}
                   </button>
                 ))}
               </div>

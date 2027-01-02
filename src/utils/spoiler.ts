@@ -104,6 +104,7 @@ export function maskNodeData(data: FlowNodeData): FlowNodeData {
     saveNumber: '', saveTiming: formatSaveInfo(data) ? '???' : '',
     loadNumber: '', loadTiming: formatLoadInfo(data) ? '???' : '',
     customValues: {}, linkedBoardId: undefined, linkedNodeId: undefined,
+    entityIds: [], externalRefs: [],
   };
 }
 

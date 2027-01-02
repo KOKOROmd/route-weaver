@@ -1,4 +1,18 @@
 import type { Node, Edge } from '@xyflow/react';
+import type {
+  AccentColor,
+  CustomFieldDefinition,
+  ExternalModuleRef,
+} from './shared';
+
+export type {
+  AccentColor,
+  CustomFieldDefinition,
+  CustomFieldType,
+  ExternalModuleRef,
+  SuiteExportEnvelope,
+  UiThemeMode,
+} from './shared';
 
 export type FlowNodeKind =
   | 'start'      // フローやルートの起点
@@ -10,28 +24,34 @@ export type FlowNodeKind =
   | 'note'       // アイデアメモ・注釈・伏線メモ
   | 'lane';      // 時間軸（ターン・季節・章）やルート別のグループ枠／スイムレーン
 
-export type CustomFieldType = 'text' | 'number' | 'boolean' | 'select';
+/**
+ * プロジェクト横断で管理する登場キャラクター・組織・場所・重要アイテム等のマスターデータ種別
+ * （BondWeaver の EntityProfile と互換）
+ */
+export type FlowEntityKind =
+  | 'character'    // 登場人物・キャラクター
+  | 'organization' // 組織・陣営・勢力
+  | 'place'        // 場所・拠点・マップ
+  | 'concept'      // 重要アイテム・事件・用語・伏線
+  | 'note';        // 設定メモ
 
-export type UiThemeMode = 'light' | 'paper' | 'dark';
-
-export interface CustomFieldDefinition {
+export interface FlowEntityProfile {
   id: string;
+  kind: FlowEntityKind;
   name: string;
-  type: CustomFieldType;
-  options?: string[];        // type === 'select' の選択肢
-  showOnCard: boolean;       // ノードカード表面にバッジ表示するか
-  placeholder?: string;
+  ruby: string;              // ふりがな / 英語名 / 通称
+  avatarDataUrl?: string;    // アップロード画像（縮小済みDataURL）
+  avatarEmoji?: string;      // 任意の絵文字アイコン
+  role: string;              // 役割 / 立場 / 区分
+  affiliation: string;       // 所属 / 陣営 / エリア
+  tagline: string;           // 一言特徴・キャッチコピー
+  bio: string;               // 詳細設定・メモ
+  tags: string[];            // 検索・分類用タグ
+  color: AccentColor;
+  customValues?: Record<string, string | number | boolean>;
+  externalRefs?: ExternalModuleRef[];
+  updatedAt: string;
 }
-
-export type AccentColor =
-  | 'slate'
-  | 'indigo'
-  | 'sky'
-  | 'emerald'
-  | 'amber'
-  | 'rose'
-  | 'violet'
-  | 'teal';
 
 export type NodeShape = 'rounded' | 'rect' | 'stadium' | 'subroutine' | 'hexagon';
 export type NodeBorderStyle = 'solid' | 'dashed' | 'thick';
@@ -47,12 +67,14 @@ export type EdgeLabelPosition = 'center' | 'source' | 'target' | 'auto';
 export type EdgeLabelStyle = 'card' | 'mermaid';
 export type EdgeLineStyle = 'solid' | 'dashed' | 'thick';
 export type EdgeArrowType = 'arrow' | 'both' | 'none';
+export type EdgeCurveStyle = 'smoothstep' | 'bezier' | 'straight';
 
 export interface AppDefaults {
   edgeLabelPosition: EdgeLabelPosition;
   edgeLabelStyle: EdgeLabelStyle;
   edgeLineStyle: EdgeLineStyle;
   edgeArrowType: EdgeArrowType;
+  edgeCurveStyle: EdgeCurveStyle;
   edgeAnimated: boolean;
   nodeShape: NodeShape;
   nodeBorderStyle: NodeBorderStyle;
@@ -76,6 +98,10 @@ export interface FlowNodeData extends Record<string, unknown> {
   customColors?: NodeCustomColors;
   borderStyle?: NodeBorderStyle;
   shape?: NodeShape;
+  // 登場キャラ・場所・アイテム等の共通名簿リンク
+  entityIds?: string[];
+  // 外部モジュール（エコマップ・年表など）参照リンク
+  externalRefs?: ExternalModuleRef[];
   // 最小表示（コンパクト折りたたみ）フラグ
   minimized?: boolean;
   branchCollapsed?: boolean;
@@ -85,17 +111,25 @@ export interface FlowNodeData extends Record<string, unknown> {
   linkedNodeId?: string;
   // カスタム項目値 (fieldId -> value)
   customValues: Record<string, string | number | boolean>;
-  // レーン／グループ枠専用サイズ・向き・リンク設定
+  // レーン／グループ枠専用サイズ・向き・リンク・折りたたみ設定
   laneWidth?: number;
   laneHeight?: number;
   laneSubtitle?: string;
   laneLinkedNodeIds?: string[]; // この枠にリンクされたノードID一覧
   laneAutoFit?: boolean;        // リンクノードに合わせて位置・サイズを自動追従するか（未指定時はtrue扱い）
-  // 検索ハイライト等のUI一時フラグ（保存時は無視可）
+  laneCollapsed?: boolean;      // レーン折りたたみ（集約エッジ表示）
+  // 検索ハイライト・差分比較等のUI一時フラグ（保存時は無視可）
   isHighlighted?: boolean;
+  diffStatus?: 'added' | 'changed' | 'unchanged';
 }
 
 export type AppFlowNode = Node<FlowNodeData>;
+
+export interface FlowEdgeRenderMeta {
+  searchMatched?: boolean;
+  diffStatus?: 'added' | 'changed' | 'removed' | 'unchanged';
+  aggregatedCount?: number;
+}
 
 export interface FlowEdgeData extends Record<string, unknown> {
   conditionText?: string;
@@ -104,10 +138,13 @@ export interface FlowEdgeData extends Record<string, unknown> {
   dashed?: boolean;
   lineStyle?: EdgeLineStyle;
   arrowType?: EdgeArrowType;
+  curveStyle?: EdgeCurveStyle;
   labelPosition?: EdgeLabelPosition;
   labelOffsetX?: number;
   labelOffsetY?: number;
   labelStyle?: EdgeLabelStyle;
+  dimmed?: boolean;
+  __renderMeta?: FlowEdgeRenderMeta;
 }
 
 export type AppFlowEdge = Edge<FlowEdgeData>;
@@ -129,6 +166,8 @@ export interface FlowBoard {
 export type ProjectDomainPreset = 'game' | 'trpg' | 'episode' | 'idea';
 
 export interface FlowProject {
+  schemaVersion?: 1;
+  moduleType?: 'flowchart';
   id: string;
   name: string;
   subtitle: string;
@@ -137,6 +176,7 @@ export interface FlowProject {
   phaseAxisLabel: string;    // 例: "季節 / フェーズ", "章 / クール", "時間帯"
   locationAxisLabel: string; // 例: "場所 / エリア", "舞台・マップ"
   customFields: CustomFieldDefinition[];
+  entities?: FlowEntityProfile[];
   boards: FlowBoard[];
   activeBoardId: string;
   updatedAt: string;

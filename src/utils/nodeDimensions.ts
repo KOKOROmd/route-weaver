@@ -8,6 +8,9 @@ import { formatLoadInfo, formatSaveInfo } from './saveInfo';
 export function getNodeDimensions(node: AppFlowNode): { width: number; height: number } {
   const { data } = node;
   if (data.kind === 'lane') {
+    if (data.laneCollapsed) {
+      return { width: 260, height: 84 };
+    }
     return {
       width: data.laneWidth ?? (Number(node.style?.width) || 760),
       height: data.laneHeight ?? (Number(node.style?.height) || 280),
@@ -43,6 +46,9 @@ export function getNodeDimensions(node: AppFlowNode): { width: number; height: n
   ).length;
   if (nonEmptyCustomCount > 0) {
     estHeight += Math.ceil(nonEmptyCustomCount / 2) * 24 + 8;
+  }
+  if ((data.entityIds?.length ?? 0) > 0) {
+    estHeight += Math.ceil((data.entityIds?.length ?? 0) / 3) * 24 + 6;
   }
   if (data.linkedBoardId) {
     estHeight += 40;

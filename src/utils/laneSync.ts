@@ -169,7 +169,7 @@ export function syncLinkedLanes(
   let changed = false;
 
   const nextNodes = nodes.map((node) => {
-    if (node.data.kind !== 'lane') return node;
+    if (node.data.kind !== 'lane' || node.data.laneCollapsed) return node;
 
     const rawIds = node.data.laneLinkedNodeIds;
     if (!rawIds || rawIds.length === 0) return node;

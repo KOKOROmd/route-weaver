@@ -1,5 +1,5 @@
 const shortcuts = [
-  ['Ctrl / Cmd + K', '横断検索'],
+  ['Ctrl / Cmd + F (または K)', '検索（カード・線ラベル / Enterで次へ巡回）'],
   ['Ctrl / Cmd + A', '表示中の全ノードを選択'],
   ['S', '範囲選択モードの ON / OFF'],
   ['Shift + ドラッグ', '範囲選択（囲んで複数選択）'],
@@ -16,18 +16,32 @@ const shortcuts = [
   ['N / Shift + N', '下 / 右に子を追加'],
   ['B / Shift + B', '下 / 右に分岐を追加'],
   ['?', 'この一覧を開閉'],
-  ['Escape', 'モード終了 / 選択解除 / 一覧を閉じる'],
+  ['Escape', 'モード終了 / 選択解除 / モーダルを閉じる'],
 ];
 
 export function ShortcutHelp({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="ショートカット" onClick={e => e.stopPropagation()}
-        className="theme-surface max-h-[90vh] overflow-y-auto rounded-xl bg-slate-900 p-5 text-sm text-slate-100 shadow-xl">
+    <div
+      data-modal-open="true"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/60"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="ショートカット"
+        onClick={(e) => e.stopPropagation()}
+        className="theme-surface max-h-[90vh] overflow-y-auto rounded-xl bg-slate-900 p-5 text-sm text-slate-100 shadow-xl"
+      >
         <h2 className="mb-3 font-bold">ショートカット</h2>
         <dl className="grid grid-cols-2 gap-2">
           {shortcuts.map(([key, action]) => (
-            <div className="contents" key={key}><dt><kbd>{key}</kbd></dt><dd>{action}</dd></div>
+            <div className="contents" key={key}>
+              <dt>
+                <kbd>{key}</kbd>
+              </dt>
+              <dd>{action}</dd>
+            </div>
           ))}
         </dl>
       </div>

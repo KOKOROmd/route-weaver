@@ -9,12 +9,14 @@ import {
   Unlink,
   GitBranch,
   Link2,
+  Users,
 } from 'lucide-react';
 import type {
   AccentColor,
   AppFlowEdge,
   AppFlowNode,
   EdgeArrowType,
+  EdgeCurveStyle,
   EdgeLabelPosition,
   EdgeLabelStyle,
   EdgeLineStyle,
@@ -26,6 +28,7 @@ import type {
 import { useFlowStore } from '../../store/useFlowStore';
 import {
   ACCENT_COLORS,
+  EDGE_CURVE_STYLE_META,
   MERMAID_COLOR_PRESETS,
   NODE_KIND_META,
   NODE_SHAPE_META,
@@ -89,6 +92,7 @@ export function BulkInspector({
   const update = useFlowStore((s) => s.updateNodeData);
   const updateNodeCustomColors = useFlowStore((s) => s.updateNodeCustomColors);
   const linkNodesToLane = useFlowStore((s) => s.linkNodesToLane);
+  const toggleEntityOnNodes = useFlowStore((s) => s.toggleEntityOnNodes);
   const updateEdgeProps = useFlowStore((s) => s.updateEdgeProps);
   const deleteEdge = useFlowStore((s) => s.deleteEdge);
   const clearAllSelection = useFlowStore((s) => s.clearAllSelection);
@@ -144,6 +148,9 @@ export function BulkInspector({
   const edgeArrowType = common(
     targetEdges.map((e) => e.data?.arrowType ?? defaults.edgeArrowType)
   );
+  const edgeCurveStyle = common(
+    targetEdges.map((e) => e.data?.curveStyle ?? defaults.edgeCurveStyle)
+  );
   const edgeColor = common(
     targetEdges.map((e) => (normalizeHex(e.data?.customColor) ? undefined : e.data?.color))
   );
@@ -162,7 +169,8 @@ export function BulkInspector({
     (e) =>
       e.data?.lineStyle !== undefined ||
       e.data?.dashed !== undefined ||
-      e.data?.arrowType !== undefined
+      e.data?.arrowType !== undefined ||
+      e.data?.curveStyle !== undefined
   );
   const hasEdgeColor = targetEdges.some(
     (e) => Boolean(e.data?.color) || Boolean(normalizeHex(e.data?.customColor))
@@ -691,6 +699,64 @@ export function BulkInspector({
                 </div>
               )}
 
+              {/* 登場名簿（キャラクター・場所・要素）への一括リンク */}
+              {!masked && (project.entities?.length ?? 0) > 0 && (
+                <div className={`rounded-xl border p-2.5 space-y-2 ${subBoxClass}`}>
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <Users className="h-3.5 w-3.5 text-indigo-500" />
+                    <span>登場名簿（一括参加・解除）</span>
+                  </div>
+                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                    {(project.entities ?? []).map((ent) => {
+                      const attachedCount = cards.filter((c) =>
+                        c.data.entityIds?.includes(ent.id)
+                      ).length;
+                      return (
+                        <div
+                          key={ent.id}
+                          className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 ${
+                            isLight
+                              ? 'border-slate-200 bg-white'
+                              : 'border-slate-800 bg-slate-900/90'
+                          }`}
+                        >
+                          <span className="truncate font-semibold text-[11px]">
+                            {ent.avatarEmoji ?? ''} {ent.name}{' '}
+                            <span className="text-[10px] text-slate-400">
+                              ({attachedCount}/{cardIds.length})
+                            </span>
+                          </span>
+                          <div className="flex shrink-0 gap-1">
+                            {attachedCount < cardIds.length && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleEntityOnNodes(cardIds, ent.id, true)
+                                }
+                                className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-indigo-500 transition"
+                              >
+                                追加
+                              </button>
+                            )}
+                            {attachedCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleEntityOnNodes(cardIds, ent.id, false)
+                                }
+                                className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-500 hover:bg-rose-600 hover:text-white transition"
+                              >
+                                解除
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* 別ボードへのジャンプ接続（一括） */}
               {!masked && otherBoards.length > 0 && (
                 <div
@@ -1000,6 +1066,7 @@ export function BulkInspector({
                       updateEdgeProps(targetEdgeIds, {
                         lineStyle: null,
                         arrowType: null,
+                        curveStyle: null,
                       })
                     }
                     className="text-[10px] font-semibold text-rose-500 hover:underline"
@@ -1059,6 +1126,31 @@ export function BulkInspector({
                     }`}
                   >
                     {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className={`text-[11px] font-semibold mb-1 ${labelTextClass}`}>
+                線の軌道（カーブ形状）
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(Object.keys(EDGE_CURVE_STYLE_META) as EdgeCurveStyle[]).map((cs) => (
+                  <button
+                    key={cs}
+                    type="button"
+                    title={EDGE_CURVE_STYLE_META[cs].description}
+                    onClick={() =>
+                      updateEdgeProps(targetEdgeIds, { curveStyle: cs })
+                    }
+                    className={`rounded-md border py-1 text-[10px] font-semibold transition ${
+                      edgeCurveStyle === cs
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : btnIdle
+                    }`}
+                  >
+                    {EDGE_CURVE_STYLE_META[cs].shortLabel}
                   </button>
                 ))}
               </div>

@@ -142,6 +142,8 @@ export const CUSTOM_FIELD_PRESETS: Record<
 export function createSampleGameProject(): FlowProject {
   const now = new Date().toISOString();
   return {
+    schemaVersion: 1,
+    moduleType: 'flowchart',
     id: 'proj_sample_routes',
     name: '星詠みのクロニクル（サンプル構成）',
     subtitle: '共通ルートから聖女ルート・勇者ルート・話数別へ分岐するマルチ構成サンプル',
@@ -150,6 +152,64 @@ export function createSampleGameProject(): FlowProject {
     phaseAxisLabel: '季節 / 章',
     locationAxisLabel: '場所 / エリア',
     customFields: CUSTOM_FIELD_PRESETS.game.fields,
+    entities: [
+      {
+        id: 'ent_hero_mc',
+        kind: 'character',
+        name: '主人公',
+        ruby: 'Protagonist',
+        avatarEmoji: '🧭',
+        role: '星詠みの旅人',
+        affiliation: '無所属',
+        tagline: '星蝕の謎を追って王都を訪れた青年',
+        bio: 'プレイヤー分身。選択次第で聖女セリアの祈りを支えるか、勇者レオンの遠征隊参謀となるか分岐する。',
+        tags: ['メイン', 'プレイヤー'],
+        color: 'indigo',
+        updatedAt: now,
+      },
+      {
+        id: 'ent_saint_celia',
+        kind: 'character',
+        name: '聖女セリア',
+        ruby: 'Celia',
+        avatarEmoji: '🌙',
+        role: '星見の大聖堂・聖女',
+        affiliation: '大聖堂',
+        tagline: '古の祈りと禁忌の宿命を背負う聖女',
+        bio: '大聖堂の結界を維持する少女。聖女ルートでは代償の儀式の真相を共に解き明かす。',
+        tags: ['ヒロイン', '聖女ルート'],
+        color: 'sky',
+        updatedAt: now,
+      },
+      {
+        id: 'ent_hero_leon',
+        kind: 'character',
+        name: '勇者レオン',
+        ruby: 'Leon',
+        avatarEmoji: '⚔️',
+        role: '王国防衛隊長・勇者',
+        affiliation: '王国騎士団',
+        tagline: '最前線で魔瘴に立ち向かう若き勇者',
+        bio: '北城門の防衛から魔王城遠征を率いるリーダー。勇者ルートでは背中を預け合う相棒となる。',
+        tags: ['相棒', '勇者ルート'],
+        color: 'emerald',
+        updatedAt: now,
+      },
+      {
+        id: 'ent_item_crystal',
+        kind: 'concept',
+        name: '星結晶',
+        ruby: 'Star Crystal',
+        avatarEmoji: '💎',
+        role: 'TRUE分岐キーアイテム',
+        affiliation: '星落ちの地下遺跡',
+        tagline: '代償の儀式を書き換える古代結晶',
+        bio: '番外編「遺跡探索」の最奥部で獲得でき、聖女ルートTRUE ENDの到達条件となる。',
+        tags: ['重要アイテム', '伏線'],
+        color: 'violet',
+        updatedAt: now,
+      },
+    ],
     activeBoardId: 'board_common',
     updatedAt: now,
     boards: [
@@ -223,6 +283,7 @@ export function createSampleGameProject(): FlowProject {
               seasonOrPhase: '春 / 第1話',
               routeTag: '共通',
               color: 'indigo',
+              entityIds: ['ent_hero_mc', 'ent_saint_celia', 'ent_hero_leon'],
               customValues: {
                 cf_chars: '主人公, 聖女セリア, 勇者レオン',
                 cf_status: '実装完了',
@@ -282,6 +343,7 @@ export function createSampleGameProject(): FlowProject {
               color: 'sky',
               linkedBoardId: 'board_saint',
               linkedNodeId: 'n_saint_1',
+              entityIds: ['ent_hero_mc', 'ent_saint_celia'],
               customValues: {
                 cf_flag: '大聖堂救援を選択',
                 cf_chars: '聖女セリア',
@@ -303,6 +365,7 @@ export function createSampleGameProject(): FlowProject {
               color: 'emerald',
               linkedBoardId: 'board_hero',
               linkedNodeId: 'n_hero_1',
+              entityIds: ['ent_hero_mc', 'ent_hero_leon'],
               customValues: {
                 cf_flag: '北城門防衛を選択',
                 cf_chars: '勇者レオン',
@@ -410,6 +473,7 @@ export function createSampleGameProject(): FlowProject {
               seasonOrPhase: '秋 / 第4話',
               routeTag: '聖女ルート',
               color: 'teal',
+              entityIds: ['ent_saint_celia', 'ent_item_crystal'],
               customValues: {
                 cf_flag: 'セリア好感度 >= 5 & 星結晶所持',
                 cf_status: 'プロット済',
@@ -683,6 +747,8 @@ export function createBlankProject(
   const meta = CUSTOM_FIELD_PRESETS[preset];
   const firstBoardId = `board_${Date.now()}`;
   return {
+    schemaVersion: 1,
+    moduleType: 'flowchart',
     id: `proj_${Date.now()}`,
     name: name.trim() || '新規プロジェクト',
     subtitle: `${meta.label}プロジェクト`,
@@ -691,6 +757,7 @@ export function createBlankProject(
     phaseAxisLabel: meta.phaseAxisLabel,
     locationAxisLabel: meta.locationAxisLabel,
     customFields: meta.fields.map((f) => ({ ...f })),
+    entities: [],
     activeBoardId: firstBoardId,
     updatedAt: now,
     boards: [

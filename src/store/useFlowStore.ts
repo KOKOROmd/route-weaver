@@ -17,10 +17,14 @@ import type {
   AppFlowNode,
   CustomFieldDefinition,
   EdgeArrowType,
+  EdgeCurveStyle,
   EdgeLabelPosition,
   EdgeLabelStyle,
   EdgeLineStyle,
   FlowBoard,
+  FlowEntityKind,
+  FlowEntityProfile,
+  FlowEdgeData,
   FlowNodeData,
   FlowNodeKind,
   FlowProject,
@@ -35,10 +39,11 @@ import {
   createSampleGameProject,
   CUSTOM_FIELD_PRESETS,
 } from '../data/presets';
-import { NODE_KIND_META } from '../utils/colors';
+import { ENTITY_KIND_META, NODE_KIND_META } from '../utils/colors';
 import { computeAutoLayout, resolveNodeOverlaps } from '../utils/autoLayout';
 import { computeElkLayout } from '../utils/elkLayout';
 import { findNodeIdsInsideLane, syncLinkedLanes } from '../utils/laneSync';
+import type { TraceDepthMode } from '../utils/emphasis';
 
 const STORAGE_KEY = 'routeweaver_projects_v1';
 const ACTIVE_PROJECT_KEY = 'routeweaver_active_project_id_v1';
@@ -50,6 +55,7 @@ export const DEFAULT_APP_DEFAULTS: AppDefaults = {
   edgeLabelStyle: 'mermaid',
   edgeLineStyle: 'solid',
   edgeArrowType: 'arrow',
+  edgeCurveStyle: 'smoothstep',
   edgeAnimated: false,
   nodeShape: 'rounded',
   nodeBorderStyle: 'solid',
@@ -73,6 +79,9 @@ function loadDefaults(): AppDefaults {
       if (['arrow', 'both', 'none'].includes(saved.edgeArrowType)) {
         result.edgeArrowType = saved.edgeArrowType as EdgeArrowType;
       }
+      if (['smoothstep', 'bezier', 'straight'].includes(saved.edgeCurveStyle)) {
+        result.edgeCurveStyle = saved.edgeCurveStyle as EdgeCurveStyle;
+      }
       if (typeof saved.edgeAnimated === 'boolean') {
         result.edgeAnimated = saved.edgeAnimated;
       }
@@ -92,13 +101,27 @@ function loadDefaults(): AppDefaults {
 
 export const viewportSource: { get?: () => Viewport } = {};
 const PREFS_KEY = 'routeweaver_ui_prefs_v1';
-type UiPrefs = { showLeft: boolean; showRight: boolean; lod: boolean; closedSections: string[] };
+type UiPrefs = {
+  showLeft: boolean;
+  showRight: boolean;
+  lod: boolean;
+  sketchStyle: boolean;
+  focusHighlight: boolean;
+  closedSections: string[];
+};
 
 function loadPrefs(): UiPrefs {
-  const ui: UiPrefs = { showLeft: true, showRight: true, lod: true, closedSections: [] };
+  const ui: UiPrefs = {
+    showLeft: true,
+    showRight: true,
+    lod: true,
+    sketchStyle: false,
+    focusHighlight: true,
+    closedSections: [],
+  };
   try {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
-    for (const key of ['showLeft', 'showRight', 'lod'] as const) {
+    for (const key of ['showLeft', 'showRight', 'lod', 'sketchStyle', 'focusHighlight'] as const) {
       if (typeof saved?.[key] === 'boolean') ui[key] = saved[key];
     }
     if (Array.isArray(saved?.closedSections) && saved.closedSections.every((v: unknown) => typeof v === 'string'))
@@ -111,6 +134,7 @@ interface BoardSnapshot {
   boardId: string;
   nodes: AppFlowNode[];
   edges: AppFlowEdge[];
+  entities?: FlowEntityProfile[];
 }
 
 type HistoryEntry = BoardSnapshot | { boardId: string; deleted: FlowBoard; index: number };
@@ -188,7 +212,14 @@ export interface FlowStoreState {
   uiTheme: UiThemeMode;
 
   saveFailed: boolean;
-  traceMode: 'direct' | 'all';
+  dismissSaveError: () => void;
+  traceMode: TraceDepthMode;
+  hoveredNodeId: string | null;
+  hoveredEdgeId: string | null;
+  setHoveredNodeId: (id: string | null) => void;
+  setHoveredEdgeId: (id: string | null) => void;
+  diffCompareBoardId: string | null;
+  setDiffCompareBoardId: (boardId: string | null) => void;
   editingEdgeId: string | null;
   titleEditNodeId: string | null;
   reverseEdge: (id: string) => void;
@@ -197,6 +228,8 @@ export interface FlowStoreState {
   // UI Selection, Easy Connect Mode & Navigation
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  selectedEntityId: string | null;
+  setSelectedEntityId: (id: string | null) => void;
   saveFocus: boolean;
   toggleSaveFocus: () => void;
   loadFocus: boolean;
@@ -206,6 +239,9 @@ export interface FlowStoreState {
   selectionMode: boolean;
   laneLinkTargetLaneId: string | null;
   pendingFocusNodeId: string | null;
+  pendingFocusEdgeId: string | null;
+  requestFocusEdge: (boardId: string, edgeId: string) => void;
+  clearPendingFocusEdge: () => void;
   boardHistory: { boardId: string; viewport?: Viewport }[];
   pendingViewport: Viewport | null;
   ui: UiPrefs;
@@ -232,10 +268,13 @@ export interface FlowStoreState {
   searchQuery: string;
   filterRouteTag: string;
   filterLocation: string;
+  filterKind: FlowNodeKind | '';
+  filterEdgeLineStyle: EdgeLineStyle | '';
 
   // Getters
   getActiveProject: () => FlowProject;
   getActiveBoard: () => FlowBoard;
+  getEntityById: (entityId?: string) => FlowEntityProfile | undefined;
 
   // Theme
   setUiTheme: (theme: UiThemeMode) => void;
@@ -262,8 +301,26 @@ export interface FlowStoreState {
   // Custom fields actions
   addCustomField: (field: Omit<CustomFieldDefinition, 'id'>) => void;
   updateCustomField: (id: string, patch: Partial<CustomFieldDefinition>) => void;
-  removeCustomField: (id: string) => void;
+  removeCustomField: (id: string, patch?: never) => void;
   applyPresetCustomFields: (preset: ProjectDomainPreset) => void;
+
+  // Entity Registry (プロジェクト共通キャラクター・場所・用語マスター)
+  createEntity: (
+    kind: FlowEntityKind,
+    overrides?: Partial<FlowEntityProfile>
+  ) => FlowEntityProfile;
+  updateEntity: (entityId: string, patch: Partial<FlowEntityProfile>) => void;
+  deleteEntity: (entityId: string) => void;
+  toggleEntityOnNodes: (
+    nodeIds: string | string[],
+    entityId: string,
+    forceAttach?: boolean
+  ) => void;
+  dropEntityOnCanvas: (
+    entityId: string,
+    position: { x: number; y: number },
+    targetNodeId?: string
+  ) => void;
 
   // Board actions
   setActiveBoard: (boardId: string, focusNodeId?: string, recordHistory?: boolean) => void;
@@ -306,22 +363,31 @@ export interface FlowStoreState {
   setConnectMode: (enabled: boolean) => void;
   startConnectFromNode: (nodeId: string) => void;
   handleConnectClickOnNode: (targetNodeId: string) => void;
-  connectNodesDirect: (sourceId: string, targetId: string, label?: string) => void;
+  connectNodesDirect: (
+    sourceId: string,
+    targetId: string,
+    label?: string,
+    extraData?: Partial<FlowEdgeData>
+  ) => string | null;
   disconnectBetweenNodes: (nodeA: string, nodeB: string) => void;
   disconnectAllNodeEdges: (nodeId: string) => void;
 
-  // Lane-Node Linking
+  // Lane-Node Linking & Collapse
   startLaneLinkMode: (laneId: string | null) => void;
   toggleNodeInLane: (laneId: string, nodeId: string) => void;
   linkNodesToLane: (laneId: string, nodeIds: string[], mode: 'add' | 'remove') => void;
   setLaneLinkedNodes: (laneId: string, nodeIds: string[]) => void;
   linkNodesInsideLane: (laneId: string) => void;
+  autoLinkLaneByAttributes: (laneId: string) => number;
   fitLaneToLinkedNodes: (laneId: string) => void;
   setLaneAutoFit: (laneId: string, enabled: boolean) => void;
+  toggleLaneCollapsed: (laneId: string) => void;
 
   setSearchQuery: (q: string) => void;
   setFilterRouteTag: (tag: string) => void;
   setFilterLocation: (loc: string) => void;
+  setFilterKind: (kind: FlowNodeKind | '') => void;
+  setFilterEdgeLineStyle: (st: EdgeLineStyle | '') => void;
 
   // History
   pushSnapshot: (coalesceKey?: string) => void;
@@ -373,6 +439,7 @@ export interface FlowStoreState {
       customColor?: string | null;
       lineStyle?: EdgeLineStyle | null;
       arrowType?: EdgeArrowType | null;
+      curveStyle?: EdgeCurveStyle | null;
       labelPosition?: EdgeLabelPosition | null;
       labelOffsetX?: number;
       labelOffsetY?: number;
@@ -393,6 +460,13 @@ export interface FlowStoreState {
     nodes: AppFlowNode[];
     edges: AppFlowEdge[];
     mode: 'append' | 'replace';
+  }) => void;
+  importBatchDataToActiveBoard: (params: {
+    nodes: AppFlowNode[];
+    edges: AppFlowEdge[];
+    newEntities?: FlowEntityProfile[];
+    mode: 'append' | 'replace';
+    layout: 'TB' | 'LR' | 'ELK_TB' | 'none';
   }) => void;
 }
 
@@ -426,24 +500,39 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
   };
 
   const clearSelection = {
-    selectedNodeId: null, selectedEdgeId: null, editingEdgeId: null, titleEditNodeId: null,
+    selectedNodeId: null,
+    selectedEdgeId: null,
+    selectedEntityId: null,
+    editingEdgeId: null,
+    titleEditNodeId: null,
   };
   const clearModes = {
-    ...clearSelection, connectMode: false, connectSourceNodeId: null,
+    ...clearSelection,
+    connectMode: false,
+    connectSourceNodeId: null,
     selectionMode: false,
-    laneLinkTargetLaneId: null, pendingFocusNodeId: null, pendingViewport: null,
+    laneLinkTargetLaneId: null,
+    pendingFocusNodeId: null,
+    pendingFocusEdgeId: null,
+    pendingViewport: null,
+    hoveredNodeId: null,
+    hoveredEdgeId: null,
+    diffCompareBoardId: null,
   };
 
   const removeBoard = (id: string) => {
-    updateActiveProject(p => {
-      const boards = p.boards.filter(b => b.id !== id);
+    updateActiveProject((p) => {
+      const boards = p.boards.filter((b) => b.id !== id);
       return { ...p, boards, activeBoardId: p.activeBoardId === id ? boards[0].id : p.activeBoardId };
     });
-    set(state => ({ ...clearModes, boardHistory: state.boardHistory.filter(b => b.boardId !== id) }));
+    set((state) => ({ ...clearModes, boardHistory: state.boardHistory.filter((b) => b.boardId !== id) }));
   };
 
   const snapshot = ({ id, nodes, edges }: FlowBoard): BoardSnapshot => ({
-    boardId: id, nodes: JSON.parse(JSON.stringify(nodes)), edges: JSON.parse(JSON.stringify(edges)),
+    boardId: id,
+    nodes: JSON.parse(JSON.stringify(nodes)),
+    edges: JSON.parse(JSON.stringify(edges)),
+    entities: JSON.parse(JSON.stringify(get().getActiveProject().entities ?? [])),
   });
 
   const applyHistory = (redo: boolean) => {
@@ -451,7 +540,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     const { past, future } = get();
     const board = get().getActiveBoard();
     const stack = redo ? future : [...past].reverse();
-    const entry = stack.find(e => 'deleted' in e || e.boardId === board.id);
+    const entry = stack.find((e) => 'deleted' in e || e.boardId === board.id);
     if (!entry) return;
     let inverse: HistoryEntry;
     if ('deleted' in entry) {
@@ -459,12 +548,12 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       if (redo) {
         removeBoard(entry.boardId);
       } else {
-        updateActiveProject(p => {
+        updateActiveProject((p) => {
           const boards = [...p.boards];
           boards.splice(entry.index, 0, {
             ...entry.deleted,
-            nodes: entry.deleted.nodes.map(n => ({ ...n, selected: false })),
-            edges: entry.deleted.edges.map(e => ({ ...e, selected: false })),
+            nodes: entry.deleted.nodes.map((n) => ({ ...n, selected: false })),
+            edges: entry.deleted.edges.map((e) => ({ ...e, selected: false })),
           });
           return { ...p, boards, activeBoardId: entry.boardId };
         });
@@ -472,17 +561,26 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       }
     } else {
       inverse = snapshot(board);
-      updateActiveBoard(b => ({ ...b, nodes: entry.nodes, edges: entry.edges }));
+      updateActiveProject((p) => ({
+        ...p,
+        ...(entry.entities !== undefined ? { entities: entry.entities } : {}),
+        boards: p.boards.map((b) =>
+          b.id === p.activeBoardId
+            ? { ...b, nodes: entry.nodes, edges: entry.edges, updatedAt: new Date().toISOString() }
+            : b
+        ),
+      }));
     }
     set({
       ...clearSelection,
-      past: redo ? [...past.slice(-99), inverse] : past.filter(e => e !== entry),
-      future: redo ? future.filter(e => e !== entry) : [inverse, ...future],
+      past: redo ? [...past.slice(-99), inverse] : past.filter((e) => e !== entry),
+      future: redo ? future.filter((e) => e !== entry) : [inverse, ...future],
     });
   };
 
   return {
     saveFailed: false,
+    dismissSaveError: () => set({ saveFailed: false }),
     ui: loadPrefs(),
     setUi: patch => {
       const ui = { ...get().ui, ...patch };
@@ -531,6 +629,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
                 delete nextData.lineStyle;
                 delete nextData.dashed;
                 delete nextData.arrowType;
+                delete nextData.curveStyle;
                 delete nextData.labelOffsetX;
                 delete nextData.labelOffsetY;
                 const nextStyle = e.style ? { ...e.style } : undefined;
@@ -613,6 +712,12 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       get().notify('選択したカードを枠で囲みました');
     },
     traceMode: 'direct',
+    hoveredNodeId: null,
+    hoveredEdgeId: null,
+    setHoveredNodeId: (id) => set({ hoveredNodeId: id }),
+    setHoveredEdgeId: (id) => set({ hoveredEdgeId: id }),
+    diffCompareBoardId: null,
+    setDiffCompareBoardId: (boardId) => set({ diffCompareBoardId: boardId }),
     editingEdgeId: null,
     titleEditNodeId: null,
     projects: initial.projects,
@@ -620,21 +725,46 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     uiTheme: initial.uiTheme,
     selectedNodeId: null,
     selectedEdgeId: null,
+    selectedEntityId: null,
+    setSelectedEntityId: (id) =>
+      set((s) => ({
+        selectedEntityId: id,
+        ...(id ? { selectedNodeId: null, selectedEdgeId: null } : {}),
+        ...(id && !s.ui.showRight ? { ui: { ...s.ui, showRight: true } } : {}),
+      })),
     saveFocus: false,
-    toggleSaveFocus: () => set(s => ({ saveFocus: !s.saveFocus })),
+    toggleSaveFocus: () => set((s) => ({ saveFocus: !s.saveFocus })),
     loadFocus: false,
-    toggleLoadFocus: () => set(s => ({ loadFocus: !s.loadFocus })),
+    toggleLoadFocus: () => set((s) => ({ loadFocus: !s.loadFocus })),
     connectMode: false,
     connectSourceNodeId: null,
     selectionMode: false,
     laneLinkTargetLaneId: null,
     pendingFocusNodeId: null,
-    pendingViewport: null, boardHistory: [],
+    pendingFocusEdgeId: null,
+    requestFocusEdge: (boardId, edgeId) => {
+      const proj = get().getActiveProject();
+      if (!proj.boards.some((b) => b.id === boardId)) return;
+      if (proj.activeBoardId !== boardId) {
+        get().setActiveBoard(boardId, undefined, true);
+      }
+      set({
+        selectedEdgeId: edgeId,
+        selectedNodeId: null,
+        selectedEntityId: null,
+        pendingFocusEdgeId: edgeId,
+      });
+    },
+    clearPendingFocusEdge: () => set({ pendingFocusEdgeId: null }),
+    pendingViewport: null,
+    boardHistory: [],
     past: [],
     future: [],
     searchQuery: '',
     filterRouteTag: '',
     filterLocation: '',
+    filterKind: '',
+    filterEdgeLineStyle: '',
 
     getActiveProject: () => {
       const state = get();
@@ -649,6 +779,11 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       return (
         proj.boards.find((b) => b.id === proj.activeBoardId) ?? proj.boards[0]
       );
+    },
+
+    getEntityById: (entityId) => {
+      if (!entityId) return undefined;
+      return (get().getActiveProject().entities ?? []).find((e) => e.id === entityId);
     },
 
     setUiTheme: (theme) => {
@@ -666,20 +801,15 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         persistProjects(state.projects, projectId);
         return {
           activeProjectId: projectId,
-          selectedNodeId: null,
-          selectedEdgeId: null,
-          connectMode: false,
-          connectSourceNodeId: null,
-          laneLinkTargetLaneId: null,
-          pendingFocusNodeId: null,
-          editingEdgeId: null,
-          titleEditNodeId: null,
-          pendingViewport: null, boardHistory: [],
+          ...clearModes,
+          boardHistory: [],
           past: [],
           future: [],
           searchQuery: '',
           filterRouteTag: '',
           filterLocation: '',
+          filterKind: '',
+          filterEdgeLineStyle: '',
         };
       });
     },
@@ -692,16 +822,15 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         return {
           projects: next,
           activeProjectId: newProj.id,
-          selectedNodeId: null,
-          selectedEdgeId: null,
-          connectMode: false,
-          connectSourceNodeId: null,
-          laneLinkTargetLaneId: null,
-          editingEdgeId: null,
-          titleEditNodeId: null,
-          pendingViewport: null, boardHistory: [],
+          ...clearModes,
+          boardHistory: [],
           past: [],
           future: [],
+          searchQuery: '',
+          filterRouteTag: '',
+          filterLocation: '',
+          filterKind: '',
+          filterEdgeLineStyle: '',
         };
       });
     },
@@ -715,16 +844,15 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         return {
           projects: next,
           activeProjectId: sample.id,
-          selectedNodeId: null,
-          selectedEdgeId: null,
-          connectMode: false,
-          connectSourceNodeId: null,
-          laneLinkTargetLaneId: null,
-          editingEdgeId: null,
-          titleEditNodeId: null,
-          pendingViewport: null, boardHistory: [],
+          ...clearModes,
+          boardHistory: [],
           past: [],
           future: [],
+          searchQuery: '',
+          filterRouteTag: '',
+          filterLocation: '',
+          filterKind: '',
+          filterEdgeLineStyle: '',
         };
       });
     },
@@ -739,16 +867,15 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         return {
           projects: next,
           activeProjectId: nextActive,
-          selectedNodeId: null,
-          selectedEdgeId: null,
-          connectMode: false,
-          connectSourceNodeId: null,
-          laneLinkTargetLaneId: null,
-          editingEdgeId: null,
-          titleEditNodeId: null,
-          pendingViewport: null, boardHistory: [],
+          ...clearModes,
+          boardHistory: [],
           past: [],
           future: [],
+          searchQuery: '',
+          filterRouteTag: '',
+          filterLocation: '',
+          filterKind: '',
+          filterEdgeLineStyle: '',
         };
       });
     },
@@ -760,6 +887,8 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     importProjectJson: (project) => {
       const imported: FlowProject = {
         ...project,
+        schemaVersion: 1,
+        moduleType: 'flowchart',
         id: `proj_import_${Date.now()}`,
         updatedAt: new Date().toISOString(),
       };
@@ -769,16 +898,15 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         return {
           projects: next,
           activeProjectId: imported.id,
-          selectedNodeId: null,
-          selectedEdgeId: null,
-          connectMode: false,
-          connectSourceNodeId: null,
-          laneLinkTargetLaneId: null,
-          editingEdgeId: null,
-          titleEditNodeId: null,
-          pendingViewport: null, boardHistory: [],
+          ...clearModes,
+          boardHistory: [],
           past: [],
           future: [],
+          searchQuery: '',
+          filterRouteTag: '',
+          filterLocation: '',
+          filterKind: '',
+          filterEdgeLineStyle: '',
         };
       });
     },
@@ -831,6 +959,137 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       });
     },
 
+    createEntity: (kind, overrides = {}) => {
+      get().pushSnapshot();
+      const meta = ENTITY_KIND_META[kind];
+      const now = new Date().toISOString();
+      const entity: FlowEntityProfile = {
+        id: `ent_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        name: overrides.name ?? `新規${meta.shortLabel}`,
+        ruby: overrides.ruby ?? '',
+        avatarDataUrl: overrides.avatarDataUrl,
+        avatarEmoji: overrides.avatarEmoji ?? meta.defaultEmoji,
+        role: overrides.role ?? '',
+        affiliation: overrides.affiliation ?? '',
+        tagline: overrides.tagline ?? '',
+        bio: overrides.bio ?? '',
+        tags: overrides.tags ?? [],
+        color: overrides.color ?? meta.defaultColor,
+        customValues: overrides.customValues ?? {},
+        externalRefs: overrides.externalRefs ?? [],
+        updatedAt: now,
+      };
+      updateActiveProject((proj) => ({
+        ...proj,
+        entities: [...(proj.entities ?? []), entity],
+      }));
+      return entity;
+    },
+
+    updateEntity: (entityId, patch) => {
+      const keys = Object.keys(patch).sort().join(',');
+      get().pushSnapshot(`entity:${entityId}:${keys}`);
+      const now = new Date().toISOString();
+      updateActiveProject((proj) => ({
+        ...proj,
+        entities: (proj.entities ?? []).map((e) =>
+          e.id === entityId ? { ...e, ...patch, updatedAt: now } : e
+        ),
+      }));
+    },
+
+    deleteEntity: (entityId) => {
+      get().pushSnapshot();
+      updateActiveProject((proj) => ({
+        ...proj,
+        entities: (proj.entities ?? []).filter((e) => e.id !== entityId),
+        boards: proj.boards.map((b) => ({
+          ...b,
+          nodes: b.nodes.map((n) =>
+            n.data.entityIds?.includes(entityId)
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    entityIds: n.data.entityIds.filter((id) => id !== entityId),
+                  },
+                }
+              : n
+          ),
+        })),
+      }));
+      set((s) => (s.selectedEntityId === entityId ? { selectedEntityId: null } : {}));
+    },
+
+    toggleEntityOnNodes: (nodeIds, entityId, forceAttach) => {
+      const ids = new Set(Array.isArray(nodeIds) ? nodeIds : [nodeIds]);
+      if (ids.size === 0) return;
+      get().pushSnapshot();
+      updateActiveBoard((b) => {
+        const updated = b.nodes.map((n) => {
+          if (!ids.has(n.id) || n.data.kind === 'lane') return n;
+          const prev = n.data.entityIds ?? [];
+          const has = prev.includes(entityId);
+          const shouldHave = forceAttach !== undefined ? forceAttach : !has;
+          if (shouldHave === has) return n;
+          const nextIds = shouldHave
+            ? [...prev, entityId]
+            : prev.filter((id) => id !== entityId);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              entityIds: nextIds,
+            },
+          };
+        });
+        return { ...b, nodes: syncLinkedLanes(updated) };
+      });
+    },
+
+    dropEntityOnCanvas: (entityId, position, targetNodeId) => {
+      const ent = get().getEntityById(entityId);
+      if (!ent) return;
+      if (targetNodeId) {
+        const board = get().getActiveBoard();
+        const target = board.nodes.find((n) => n.id === targetNodeId && n.data.kind !== 'lane');
+        if (target) {
+          get().pushSnapshot();
+          updateActiveBoard((b) => ({
+            ...b,
+            nodes: syncLinkedLanes(
+              b.nodes.map((n) => {
+                if (n.id !== targetNodeId) return n;
+                const prev = n.data.entityIds ?? [];
+                const nextIds = prev.includes(entityId) ? prev : [...prev, entityId];
+                const nextLoc =
+                  ent.kind === 'place' && !n.data.location.trim()
+                    ? ent.name
+                    : n.data.location;
+                return {
+                  ...n,
+                  data: { ...n.data, entityIds: nextIds, location: nextLoc },
+                };
+              })
+            ),
+          }));
+          get().notify(`「${ent.name}」をシーンに紐づけました`);
+          return;
+        }
+      }
+      const nodeKind: FlowNodeKind = ent.kind === 'note' ? 'note' : 'scene';
+      const newNodeId = get().addNode(nodeKind, position, {
+        title: ent.kind === 'place' ? `${ent.name}のイベント` : `${ent.name}のシーン`,
+        summary: ent.tagline || ent.bio || '',
+        location: ent.kind === 'place' ? ent.name : '',
+        color: ent.color,
+        entityIds: [ent.id],
+      });
+      set({ selectedNodeId: newNodeId, selectedEntityId: null });
+      get().notify(`「${ent.name}」のカードを作成しました`);
+    },
+
     setActiveBoard: (boardId, focusNodeId, recordHistory = true) => {
       const proj = get().getActiveProject();
       if (!proj.boards.some((b) => b.id === boardId)) return;
@@ -840,11 +1099,15 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       set((state) => ({
         selectedNodeId: focusNodeId ?? null,
         selectedEdgeId: null,
+        selectedEntityId: null,
         connectMode: false,
         connectSourceNodeId: null,
         laneLinkTargetLaneId: null,
         pendingViewport: null,
         pendingFocusNodeId: focusNodeId ?? null,
+        pendingFocusEdgeId: null,
+        hoveredNodeId: null,
+        hoveredEdgeId: null,
         boardHistory:
           recordHistory && prevBoardId !== boardId
             ? [...state.boardHistory.slice(-15), { boardId: prevBoardId, viewport: viewportSource.get?.() }]
@@ -1039,9 +1302,17 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     },
 
     setSelectedNodeId: (id) =>
-      set({ selectedNodeId: id, selectedEdgeId: id ? null : get().selectedEdgeId }),
+      set({
+        selectedNodeId: id,
+        selectedEdgeId: id ? null : get().selectedEdgeId,
+        ...(id ? { selectedEntityId: null } : {}),
+      }),
     setSelectedEdgeId: (id) =>
-      set({ selectedEdgeId: id, selectedNodeId: id ? null : get().selectedNodeId }),
+      set({
+        selectedEdgeId: id,
+        selectedNodeId: id ? null : get().selectedNodeId,
+        ...(id ? { selectedEntityId: null } : {}),
+      }),
 
     setSelectionMode: (enabled) =>
       set({
@@ -1167,26 +1438,32 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       get().connectNodesDirect(connectSourceNodeId, targetNodeId);
     },
 
-    connectNodesDirect: (sourceId, targetId, label = '') => {
-      if (sourceId === targetId) return;
+    connectNodesDirect: (sourceId, targetId, label = '', extraData) => {
+      if (sourceId === targetId) return null;
       const board = get().getActiveBoard();
-      if (![sourceId, targetId].every((id) =>
-        board.nodes.some((n) => n.id === id && n.data.kind !== 'lane')
-      )) return;
+      if (
+        ![sourceId, targetId].every((id) =>
+          board.nodes.some((n) => n.id === id && n.data.kind !== 'lane')
+        )
+      )
+        return null;
 
       get().pushSnapshot();
+      const newEdgeId = `e_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const newEdge: AppFlowEdge = {
-        id: `e_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: newEdgeId,
         source: sourceId,
         target: targetId,
         type: 'interactive',
         label,
+        ...(extraData ? { data: extraData } : {}),
         ...(get().defaults.edgeAnimated ? { animated: true } : {}),
       };
       updateActiveBoard((b) => ({
         ...b,
         edges: [...b.edges, newEdge],
       }));
+      return newEdgeId;
     },
 
     disconnectBetweenNodes: (nodeA, nodeB) => {
@@ -1329,6 +1606,52 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       get().setLaneLinkedNodes(laneId, merged);
     },
 
+    autoLinkLaneByAttributes: (laneId) => {
+      const board = get().getActiveBoard();
+      const lane = board.nodes.find((n) => n.id === laneId && n.data.kind === 'lane');
+      if (!lane) return 0;
+
+      const norm = (s?: string) => (s ?? '').normalize('NFKC').trim().toLowerCase();
+      const laneRoute = norm(lane.data.routeTag);
+      const laneTime = norm(lane.data.timeLabel);
+      const lanePhase = norm(lane.data.seasonOrPhase);
+      const laneLoc = norm(lane.data.location);
+      const laneTitle = norm(lane.data.title);
+
+      const matchedIds = board.nodes
+        .filter((n) => {
+          if (n.data.kind === 'lane' || n.data.spoilerMasked) return false;
+          const nr = norm(n.data.routeTag);
+          const nt = norm(n.data.timeLabel);
+          const np = norm(n.data.seasonOrPhase);
+          const nl = norm(n.data.location);
+          if (laneRoute && nr && nr === laneRoute) return true;
+          if (laneTime && nt && nt === laneTime) return true;
+          if (lanePhase && np && np === lanePhase) return true;
+          if (laneLoc && nl && nl === laneLoc) return true;
+          if (
+            laneTitle &&
+            ((nr && laneTitle.includes(nr)) ||
+              (nt && laneTitle.includes(nt)) ||
+              (np && laneTitle.includes(np)))
+          ) {
+            return true;
+          }
+          return false;
+        })
+        .map((n) => n.id);
+
+      const prev = new Set(lane.data.laneLinkedNodeIds ?? []);
+      const added = matchedIds.filter((id) => !prev.has(id));
+      if (added.length === 0) {
+        get().notify('条件が一致する未リンクのカードは見つかりませんでした');
+        return 0;
+      }
+      get().setLaneLinkedNodes(laneId, [...prev, ...added]);
+      get().notify(`${added.length}件のカードを枠に一括リンクしました`);
+      return added.length;
+    },
+
     fitLaneToLinkedNodes: (laneId) => {
       const board = get().getActiveBoard();
       const lane = board.nodes.find((n) => n.id === laneId && n.data.kind === 'lane');
@@ -1355,9 +1678,30 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       });
     },
 
+    toggleLaneCollapsed: (laneId) => {
+      const board = get().getActiveBoard();
+      const lane = board.nodes.find((n) => n.id === laneId && n.data.kind === 'lane');
+      if (!lane) return;
+      get().pushSnapshot();
+      const nextCollapsed = !lane.data.laneCollapsed;
+      updateActiveBoard((b) => {
+        const updated = b.nodes.map((n) =>
+          n.id === laneId
+            ? { ...n, data: { ...n.data, laneCollapsed: nextCollapsed } }
+            : n
+        );
+        return {
+          ...b,
+          nodes: nextCollapsed ? updated : syncLinkedLanes(updated),
+        };
+      });
+    },
+
     setSearchQuery: (q) => set({ searchQuery: q }),
     setFilterRouteTag: (tag) => set({ filterRouteTag: tag }),
     setFilterLocation: (loc) => set({ filterLocation: loc }),
+    setFilterKind: (kind) => set({ filterKind: kind }),
+    setFilterEdgeLineStyle: (st) => set({ filterEdgeLineStyle: st }),
 
     pushSnapshot: (coalesceKey) => {
       const now = Date.now();
@@ -1562,6 +1906,8 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           laneWidth: isLane ? laneW : undefined,
           laneHeight: isLane ? laneH : undefined,
           laneSubtitle: overrides.laneSubtitle ?? '',
+          entityIds: overrides.entityIds,
+          externalRefs: overrides.externalRefs,
           customValues: overrides.customValues ?? {},
         },
       };
@@ -1828,6 +2174,7 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           'laneSubtitle' in patch ||
           'laneLinkedNodeIds' in patch ||
           'laneAutoFit' in patch ||
+          'entityIds' in patch ||
           'minimized' in patch;
         return {
           ...b,
@@ -1971,6 +2318,9 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
           if (patch.arrowType !== undefined) {
             nextData.arrowType = patch.arrowType === null ? undefined : patch.arrowType;
           }
+          if (patch.curveStyle !== undefined) {
+            nextData.curveStyle = patch.curveStyle === null ? undefined : patch.curveStyle;
+          }
           if (patch.labelPosition !== undefined) {
             nextData.labelPosition = patch.labelPosition === null ? undefined : patch.labelPosition;
           }
@@ -2104,6 +2454,54 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
       });
       get().notify('JSON Canvasを読み込みました');
       set({ selectedNodeId: null, selectedEdgeId: null });
+    },
+
+    importBatchDataToActiveBoard: ({ nodes, edges, newEntities, mode, layout }) => {
+      if (nodes.length === 0) return;
+      get().pushSnapshot();
+
+      if (newEntities && newEntities.length > 0) {
+        updateActiveProject((proj) => {
+          const existingIds = new Set((proj.entities ?? []).map((e) => e.id));
+          const toAdd = newEntities.filter((e) => !existingIds.has(e.id));
+          return toAdd.length > 0
+            ? { ...proj, entities: [...(proj.entities ?? []), ...toAdd] }
+            : proj;
+        });
+      }
+
+      const laidOut =
+        layout === 'TB' || layout === 'LR'
+          ? syncLinkedLanes(computeAutoLayout(nodes, edges, layout))
+          : syncLinkedLanes(nodes);
+
+      updateActiveBoard((b) => {
+        if (mode === 'replace') {
+          return { ...b, nodes: laidOut, edges };
+        }
+        const minNewX = Math.min(...laidOut.map((n) => n.position.x));
+        const maxX = b.nodes.reduce((acc, n) => Math.max(acc, n.position.x + 340), 0);
+        const offsetX = b.nodes.length > 0 ? maxX + 80 - minNewX : 0;
+        const shifted = laidOut.map((n) => ({
+          ...n,
+          position: { x: n.position.x + offsetX, y: n.position.y },
+        }));
+        return {
+          ...b,
+          nodes: [
+            ...shifted.filter((n) => n.data.kind === 'lane'),
+            ...b.nodes,
+            ...shifted.filter((n) => n.data.kind !== 'lane'),
+          ],
+          edges: [...b.edges, ...edges],
+        };
+      });
+
+      set({ selectedNodeId: null, selectedEdgeId: null });
+      if (layout === 'ELK_TB') {
+        void get().elkLayoutActiveBoard('TB');
+      }
+      get().notify(`ノード ${nodes.filter((n) => n.data.kind !== 'lane').length}件を取り込みました`);
     },
   };
 });

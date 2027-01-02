@@ -93,6 +93,11 @@
   box-shadow: none !important;
 }
 
+.collapsible-controls-shell .react-flow__controls {
+  position: static !important;
+  margin: 0 !important;
+}
+
 .react-flow__edge-textbg {
   rx: 6px;
   ry: 6px;
@@ -173,8 +178,10 @@
   --color-slate-700: #d6d0c0;
 }
 
-.react-flow__node.rw-path-dim { opacity: 0.25; }
+.react-flow__node.rw-path-dim { opacity: 0.22; }
 .react-flow__node.rw-path { outline: 3px solid #38bdf8; outline-offset: 5px; border-radius: 12px; }
+.react-flow__node.rw-diff-added { outline: 3px solid #10b981; outline-offset: 4px; border-radius: 12px; }
+.react-flow__node.rw-diff-changed { outline: 3px solid #f59e0b; outline-offset: 4px; border-radius: 12px; }
 
 .rw-lod { display: none; }
 [data-lod] [data-card]:not([data-editing]) .rw-lod { display: flex; }
@@ -191,4 +198,38 @@
   background: rgba(99, 102, 241, 0.08) !important;
   border: 1.5px solid rgba(99, 102, 241, 0.75) !important;
   border-radius: 10px;
+}
+
+/* レーン・枠は上部ヘッダーとリサイズハンドルのみクリック・ドラッグ可能にし、背景クリックを透過する */
+.react-flow__node.react-flow__node-laneNode,
+.react-flow__node.react-flow__node-laneNode.draggable,
+.react-flow__node.react-flow__node-laneNode.selectable {
+  pointer-events: none !important;
+  cursor: default !important;
+}
+.react-flow__node.react-flow__node-laneNode .lane-node-header,
+.react-flow__node.react-flow__node-laneNode .react-flow__resize-control {
+  pointer-events: auto !important;
+}
+
+/* Excalidraw風 手描き（Sketch）スタイル */
+[data-sketch-style="true"] .react-flow__viewport {
+  font-family: "Klee One", "Zen Kurenaido", "Comic Sans MS", "Chalkboard SE", "Hiragino Maru Gothic ProN", "Yu Gothic UI", cursive, sans-serif;
+}
+
+[data-sketch-style="true"] .react-flow__node-flowCard > div {
+  border-radius: 18px 14px 20px 15px / 14px 19px 15px 18px !important;
+  border-width: 2.5px !important;
+  box-shadow: 4px 5px 0 rgba(15, 23, 42, 0.28) !important;
+}
+
+[data-sketch-style="true"] .react-flow__node-laneNode > div {
+  border-width: 2.5px !important;
+  box-shadow: 3px 4px 0 rgba(15, 23, 42, 0.14) !important;
+}
+
+[data-sketch-style="true"] .react-flow__edge-path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(1px 1.5px 0 rgba(15, 23, 42, 0.22));
 }

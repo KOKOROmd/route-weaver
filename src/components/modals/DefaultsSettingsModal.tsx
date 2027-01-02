@@ -1,9 +1,10 @@
 import React from 'react';
 import { X, RotateCcw, Sliders, ArrowRight, Square } from 'lucide-react';
 import { useFlowStore } from '../../store/useFlowStore';
-import { NODE_SHAPE_META, UI_THEMES, hexToRgba } from '../../utils/colors';
+import { EDGE_CURVE_STYLE_META, NODE_SHAPE_META, UI_THEMES, hexToRgba } from '../../utils/colors';
 import type {
   EdgeArrowType,
+  EdgeCurveStyle,
   EdgeLabelPosition,
   EdgeLabelStyle,
   EdgeLineStyle,
@@ -73,6 +74,7 @@ export const DefaultsSettingsModal: React.FC<DefaultsSettingsModalProps> = ({
 
   return (
     <div
+      data-modal-open="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -322,6 +324,30 @@ export const DefaultsSettingsModal: React.FC<DefaultsSettingsModalProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* 線の軌道（角丸折線 / ベジェ曲線 / 直線） */}
+            <div>
+              <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
+                線の軌道（カーブ形状）
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(Object.keys(EDGE_CURVE_STYLE_META) as EdgeCurveStyle[]).map((cs) => (
+                  <button
+                    key={cs}
+                    type="button"
+                    title={EDGE_CURVE_STYLE_META[cs].description}
+                    onClick={() => updateDefaults({ edgeCurveStyle: cs })}
+                    className={`rounded-md border py-1.5 text-[11px] font-semibold transition ${
+                      defaults.edgeCurveStyle === cs
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {EDGE_CURVE_STYLE_META[cs].label}
+                  </button>
+                ))}
               </div>
             </div>
 

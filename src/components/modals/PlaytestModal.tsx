@@ -175,6 +175,7 @@ export const PlaytestModal: React.FC<PlaytestModalProps> = ({ onClose }) => {
 
   return (
     <div
+      data-modal-open="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       onClick={onClose}
     >

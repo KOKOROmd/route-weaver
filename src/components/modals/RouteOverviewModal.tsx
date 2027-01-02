@@ -60,8 +60,15 @@ export const RouteOverviewModal: React.FC<RouteOverviewModalProps> = ({
   }, [boards]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="theme-surface flex max-h-[88vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <div
+      data-modal-open="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="theme-surface flex max-h-[88vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Network className="h-5 w-5 text-violet-400" />

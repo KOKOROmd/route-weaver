@@ -82,6 +82,27 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const searchQuery = useFlowStore((s) => s.searchQuery);
   const filterRouteTag = useFlowStore((s) => s.filterRouteTag);
   const filterLocation = useFlowStore((s) => s.filterLocation);
+  const filterKind = useFlowStore((s) => s.filterKind);
+  const hoveredEdgeId = useFlowStore((s) => s.hoveredEdgeId);
+  const dropEntityOnCanvas = useFlowStore((s) => s.dropEntityOnCanvas);
+  const setSelectedEntityId = useFlowStore((s) => s.setSelectedEntityId);
+
+  const entityMap = useMemo(
+    () => new Map((project.entities ?? []).map((e) => [e.id, e])),
+    [project.entities]
+  );
+  const linkedEntities = useMemo(
+    () =>
+      (view.entityIds ?? [])
+        .map((eid) => entityMap.get(eid))
+        .filter((e): e is NonNullable<typeof e> => Boolean(e)),
+    [view.entityIds, entityMap]
+  );
+  const isHoveredEdgeEndpoint = useMemo(() => {
+    if (!hoveredEdgeId) return false;
+    const edge = board.edges.find((e) => e.id === hoveredEdgeId);
+    return Boolean(edge && (edge.source === id || edge.target === id));
+  }, [hoveredEdgeId, board.edges, id]);
 
   const connectMode = useFlowStore((s) => s.connectMode);
   const connectSourceNodeId = useFlowStore((s) => s.connectSourceNodeId);
@@ -146,7 +167,15 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
     return val !== undefined && val !== '' && val !== false;
   });
 
-  const { dimmed, highlighted } = cardEmphasis(data, { searchQuery, filterRouteTag, filterLocation, saveFocus, loadFocus });
+  const { dimmed, highlighted } = cardEmphasis(data, {
+    searchQuery,
+    filterRouteTag,
+    filterLocation,
+    filterKind,
+    saveFocus,
+    loadFocus,
+    entityMap,
+  });
   const editRequested = useFlowStore(s => s.titleEditNodeId === id);
   useEffect(() => {
     if (!editRequested) return;
@@ -257,6 +286,21 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
       data-card=""
       data-editing={isEditingTitle ? '' : undefined}
       style={cardInlineStyle}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('application/routeweaver-entity-id')) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={(e) => {
+        const entityId = e.dataTransfer.getData('application/routeweaver-entity-id');
+        if (entityId && !data.spoilerMasked) {
+          e.preventDefault();
+          e.stopPropagation();
+          dropEntityOnCanvas(entityId, { x: 0, y: 0 }, id);
+        }
+      }}
       className={`group relative ${emphasisOutlineClass} ${
         isMinimized ? 'w-[235px]' : 'w-[292px]'
       } ${shapeRadiusClass} ${borderStyleClass} transition-all duration-150 ${cardBg} ${cardBorder} ${
@@ -272,6 +316,8 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           ? 'hover:ring-3 hover:ring-emerald-400 cursor-pointer'
           : selected
           ? 'ring-2 ring-indigo-500 shadow-[0_8px_28px_rgba(99,102,241,0.3)]'
+          : isHoveredEdgeEndpoint
+          ? 'ring-2 ring-sky-400 shadow-[0_0_22px_rgba(56,189,248,0.4)]'
           : highlighted
           ? 'ring-2 ring-amber-400 shadow-[0_0_22px_rgba(245,158,11,0.32)]'
           : isLight
@@ -279,6 +325,19 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           : 'shadow-lg shadow-black/40 hover:border-slate-400/70'
       } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
     >
+      {data.diffStatus && data.diffStatus !== 'unchanged' && (
+        <div className="pointer-events-none absolute -top-3.5 left-2 z-20">
+          <span
+            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow ${
+              data.diffStatus === 'added'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-amber-500 text-slate-950'
+            }`}
+          >
+            {data.diffStatus === 'added' ? '+新規' : '変化'}
+          </span>
+        </div>
+      )}
       {(saveInfo || loadInfo) && (
         <>
           {!(connectMode && connectSourceNodeId) && (
@@ -716,6 +775,45 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               >
                 {view.summary}
               </p>
+            )}
+
+            {/* 登場キャラ・要素（共通名簿）バッジ表示 */}
+            {linkedEntities.length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-1">
+                {linkedEntities.map((ent) => {
+                  const entHex = ACCENT_COLORS[ent.color]?.hex ?? '#6366f1';
+                  return (
+                    <button
+                      key={ent.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedEntityId(ent.id);
+                      }}
+                      title={`${ent.name}${ent.role ? ` (${ent.role})` : ''} — クリックで名簿詳細を編集`}
+                      style={{ borderColor: `${entHex}66` }}
+                      className={`nodrag inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold transition hover:scale-103 ${
+                        isLight
+                          ? 'bg-white/85 text-slate-800 hover:bg-indigo-50'
+                          : 'bg-slate-900/85 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {ent.avatarDataUrl ? (
+                        <img
+                          src={ent.avatarDataUrl}
+                          alt={ent.name}
+                          className="h-3.5 w-3.5 shrink-0 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="shrink-0 text-[10.5px]">
+                          {ent.avatarEmoji || ent.name[0]}
+                        </span>
+                      )}
+                      <span className="max-w-[96px] truncate">{ent.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
 
             {/* カスタム項目バッジ表示 */}
