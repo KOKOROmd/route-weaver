@@ -101,12 +101,16 @@ function loadDefaults(): AppDefaults {
 
 export const viewportSource: { get?: () => Viewport } = {};
 const PREFS_KEY = 'routeweaver_ui_prefs_v1';
+export type LeftSidebarTab = 'ルート一覧' | '名簿' | '目次' | '点検';
+
 type UiPrefs = {
   showLeft: boolean;
   showRight: boolean;
   lod: boolean;
   sketchStyle: boolean;
   focusHighlight: boolean;
+  showInspectMarkers: boolean;
+  creationDockCollapsed: boolean;
   closedSections: string[];
 };
 
@@ -117,11 +121,21 @@ function loadPrefs(): UiPrefs {
     lod: true,
     sketchStyle: false,
     focusHighlight: true,
+    showInspectMarkers: false,
+    creationDockCollapsed: false,
     closedSections: [],
   };
   try {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
-    for (const key of ['showLeft', 'showRight', 'lod', 'sketchStyle', 'focusHighlight'] as const) {
+    for (const key of [
+      'showLeft',
+      'showRight',
+      'lod',
+      'sketchStyle',
+      'focusHighlight',
+      'showInspectMarkers',
+      'creationDockCollapsed',
+    ] as const) {
       if (typeof saved?.[key] === 'boolean') ui[key] = saved[key];
     }
     if (Array.isArray(saved?.closedSections) && saved.closedSections.every((v: unknown) => typeof v === 'string'))
@@ -244,6 +258,8 @@ export interface FlowStoreState {
   clearPendingFocusEdge: () => void;
   boardHistory: { boardId: string; viewport?: Viewport }[];
   pendingViewport: Viewport | null;
+  leftSidebarTab: LeftSidebarTab;
+  setLeftSidebarTab: (tab: LeftSidebarTab) => void;
   ui: UiPrefs;
   setUi: (patch: Partial<UiPrefs>) => void;
   defaults: AppDefaults;
@@ -411,6 +427,13 @@ export interface FlowStoreState {
     kind?: FlowNodeKind,
     edgeLabel?: string
   ) => void;
+  createConnectedNodeAt: (params: {
+    fromNodeId: string;
+    kind: Exclude<FlowNodeKind, 'lane'>;
+    position: { x: number; y: number };
+    reverseDirection?: boolean;
+    edgeLabel?: string;
+  }) => string | null;
   addSiblingNode: (nodeId: string) => void;
   addBranchPair: (parentNodeId: string, direction: 'down' | 'right') => void;
   addBranches: (parentNodeId: string, direction: 'down' | 'right', count: number) => void;
@@ -757,6 +780,8 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
     },
     clearPendingFocusEdge: () => set({ pendingFocusEdgeId: null }),
     pendingViewport: null,
+    leftSidebarTab: 'ルート一覧',
+    setLeftSidebarTab: (tab) => set({ leftSidebarTab: tab }),
     boardHistory: [],
     past: [],
     future: [],
@@ -1961,6 +1986,78 @@ export const useFlowStore = create<FlowStoreState>((set, get) => {
         ...b,
         edges: [...b.edges, newEdge],
       }));
+    },
+
+    createConnectedNodeAt: ({
+      fromNodeId,
+      kind,
+      position,
+      reverseDirection = false,
+      edgeLabel = '',
+    }) => {
+      const board = get().getActiveBoard();
+      const origin = board.nodes.find(
+        (n) => n.id === fromNodeId && n.data.kind !== 'lane'
+      );
+      if (!origin) return null;
+
+      get().pushSnapshot();
+      const meta = NODE_KIND_META[kind];
+      const newId = `node_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const isMinimized = origin.data.minimized ?? get().defaults.nodeMinimized;
+      const offsetW = isMinimized ? 118 : 146;
+      const offsetH = isMinimized ? 36 : 58;
+
+      const newNode: AppFlowNode = {
+        id: newId,
+        type: 'flowCard',
+        position: {
+          x: Math.round((position.x - offsetW) / 15) * 15,
+          y: Math.round((position.y - offsetH) / 15) * 15,
+        },
+        selected: true,
+        data: {
+          kind,
+          title: `新規${meta.label.split(' ')[0]}`,
+          summary: '',
+          location: origin.data.location,
+          timeLabel: origin.data.timeLabel,
+          seasonOrPhase: origin.data.seasonOrPhase,
+          routeTag: origin.data.routeTag,
+          color: kind === 'scene' ? origin.data.color : meta.defaultColor,
+          minimized: isMinimized,
+          customValues: {},
+        },
+      };
+
+      const newEdge: AppFlowEdge = {
+        id: `e_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        source: reverseDirection ? newId : fromNodeId,
+        target: reverseDirection ? fromNodeId : newId,
+        type: 'interactive',
+        label: edgeLabel,
+        ...(get().defaults.edgeAnimated ? { animated: true } : {}),
+      };
+
+      updateActiveBoard((b) => ({
+        ...b,
+        nodes: syncLinkedLanes([
+          ...b.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+          newNode,
+        ]),
+        edges: [
+          ...b.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+          newEdge,
+        ],
+      }));
+
+      set({
+        selectedNodeId: newId,
+        selectedEdgeId: null,
+        selectedEntityId: null,
+        titleEditNodeId: newId,
+      });
+      return newId;
     },
 
     addSiblingNode: (nodeId) => {

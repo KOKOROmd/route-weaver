@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react';
 import {
   Layers,
@@ -32,6 +32,22 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
   const fitLaneToLinkedNodes = useFlowStore((s) => s.fitLaneToLinkedNodes);
   const toggleLaneCollapsed = useFlowStore((s) => s.toggleLaneCollapsed);
   const setSelectedNodeId = useFlowStore((s) => s.setSelectedNodeId);
+  const updateNodeData = useFlowStore((s) => s.updateNodeData);
+  const editRequested = useFlowStore((s) => s.titleEditNodeId === id);
+
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const startTitleEdit = () => {
+    setDraftTitle(data.title);
+    setIsEditingTitle(true);
+  };
+
+  useEffect(() => {
+    if (!editRequested) return;
+    startTitleEdit();
+    useFlowStore.setState({ titleEditNodeId: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editRequested]);
 
   const customFill = normalizeHex(data.customColors?.fill);
   const customStroke = normalizeHex(data.customColors?.stroke);
@@ -86,15 +102,44 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
         <Handle type="source" position={Position.Right} id="right" className="!opacity-0 !pointer-events-none" />
 
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <Layers className={`h-3.5 w-3.5 shrink-0 ${badgeText}`} />
-            <span
-              className={`truncate text-xs font-bold ${
-                isLight ? 'text-slate-900' : 'text-slate-100'
-              }`}
-            >
-              {data.title || '時間軸・ルート枠'}
-            </span>
+            {isEditingTitle ? (
+              <input
+                type="text"
+                autoFocus
+                value={draftTitle}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  setDraftTitle(e.target.value);
+                  updateNodeData(id, { title: e.target.value });
+                }}
+                onBlur={() => setIsEditingTitle(false)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Enter' || e.key === 'Escape') {
+                    e.preventDefault();
+                    setIsEditingTitle(false);
+                  }
+                }}
+                className={`nodrag nowheel w-full rounded px-1.5 py-0.5 text-xs font-bold outline-none ring-1 ring-indigo-400 ${
+                  isLight ? 'bg-white text-slate-900' : 'bg-slate-800 text-white'
+                }`}
+              />
+            ) : (
+              <span
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  startTitleEdit();
+                }}
+                title="ダブルクリックで枠タイトルを直接編集"
+                className={`truncate text-xs font-bold cursor-text ${
+                  isLight ? 'text-slate-900' : 'text-slate-100'
+                }`}
+              >
+                {data.title || '時間軸・ルート枠'}
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -174,14 +219,43 @@ export const LaneNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>) =>
         <div className="flex items-center gap-2 min-w-0">
           <Layers className={`h-4 w-4 shrink-0 ${badgeText}`} />
           <div className="min-w-0">
-            <div
-              style={headerTextColor ? { color: headerTextColor } : undefined}
-              className={`truncate text-sm font-bold ${
-                headerTextColor ? '' : isLight ? 'text-slate-800' : 'text-slate-100'
-              }`}
-            >
-              {data.title || '時間軸・ルート枠'}
-            </div>
+            {isEditingTitle ? (
+              <input
+                type="text"
+                autoFocus
+                value={draftTitle}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  setDraftTitle(e.target.value);
+                  updateNodeData(id, { title: e.target.value });
+                }}
+                onBlur={() => setIsEditingTitle(false)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Enter' || e.key === 'Escape') {
+                    e.preventDefault();
+                    setIsEditingTitle(false);
+                  }
+                }}
+                className={`nodrag nowheel w-52 max-w-full rounded px-2 py-0.5 text-sm font-bold outline-none ring-1 ring-indigo-400 ${
+                  isLight ? 'bg-white/95 text-slate-900' : 'bg-slate-800 text-white'
+                }`}
+              />
+            ) : (
+              <div
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  startTitleEdit();
+                }}
+                title="ダブルクリックで枠タイトルを直接編集"
+                style={headerTextColor ? { color: headerTextColor } : undefined}
+                className={`truncate text-sm font-bold cursor-text ${
+                  headerTextColor ? '' : isLight ? 'text-slate-800' : 'text-slate-100'
+                }`}
+              >
+                {data.title || '時間軸・ルート枠'}
+              </div>
+            )}
             {data.laneSubtitle && (
               <div
                 style={headerTextColor ? { color: headerTextColor, opacity: 0.82 } : undefined}

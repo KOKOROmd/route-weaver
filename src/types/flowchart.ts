@@ -118,9 +118,11 @@ export interface FlowNodeData extends Record<string, unknown> {
   laneLinkedNodeIds?: string[]; // この枠にリンクされたノードID一覧
   laneAutoFit?: boolean;        // リンクノードに合わせて位置・サイズを自動追従するか（未指定時はtrue扱い）
   laneCollapsed?: boolean;      // レーン折りたたみ（集約エッジ表示）
-  // 検索ハイライト・差分比較等のUI一時フラグ（保存時は無視可）
+  // 検索ハイライト・差分比較・経路方向・点検等のUI一時フラグ（保存時は無視可）
   isHighlighted?: boolean;
   diffStatus?: 'added' | 'changed' | 'unchanged';
+  pathDirection?: 'up' | 'down' | 'both';
+  inspectIssues?: string[];
 }
 
 export type AppFlowNode = Node<FlowNodeData>;
@@ -129,6 +131,7 @@ export interface FlowEdgeRenderMeta {
   searchMatched?: boolean;
   diffStatus?: 'added' | 'changed' | 'removed' | 'unchanged';
   aggregatedCount?: number;
+  pathDirection?: 'up' | 'down' | 'both';
 }
 
 export interface FlowEdgeData extends Record<string, unknown> {

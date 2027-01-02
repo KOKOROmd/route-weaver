@@ -155,6 +155,7 @@ interface FlowLegendProps {
 export const FlowLegend: React.FC<FlowLegendProps> = ({ nodes, edges }) => {
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const defaults = useFlowStore((s) => s.defaults);
+  const focusHighlight = useFlowStore((s) => s.ui.focusHighlight);
   const palette = UI_THEMES[uiTheme];
   const isLight = palette.isLight;
 
@@ -228,6 +229,28 @@ export const FlowLegend: React.FC<FlowLegendProps> = ({ nodes, edges }) => {
               <span className="truncate font-medium">{entry.label}</span>
             </div>
           ))}
+          {focusHighlight && (
+            <div
+              className={`mt-1 border-t pt-1.5 space-y-1 ${
+                isLight ? 'border-slate-200' : 'border-slate-800'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  style={{ borderColor: isLight ? '#7c3aed' : '#a78bfa' }}
+                  className="inline-block h-3 w-5 shrink-0 rounded-[4px] border-2"
+                />
+                <span className="truncate font-medium">← 流入元 (上流)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  style={{ borderColor: isLight ? '#0284c7' : '#38bdf8' }}
+                  className="inline-block h-3 w-5 shrink-0 rounded-[4px] border-2"
+                />
+                <span className="truncate font-medium">→ 分岐先 (下流)</span>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

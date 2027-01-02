@@ -25,6 +25,8 @@ import {
   Unlink,
   ChevronDown,
   ChevronRight,
+  AlertTriangle,
+  FileEdit,
 } from 'lucide-react';
 import type { AppFlowNode, FlowNodeKind } from '../../types/flowchart';
 import {
@@ -122,6 +124,15 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   const startTitleEdit = () => {
     setDraftTitle(view.title);
     setIsEditingTitle(true);
+  };
+
+  const [isEditingSummary, setIsEditingSummary] = useState(false);
+  const [draftSummary, setDraftSummary] = useState('');
+  const startSummaryEdit = () => {
+    if (view.spoilerMasked) return;
+    if (isMinimized) toggleNodeMinimized(id);
+    setDraftSummary(view.summary ?? '');
+    setIsEditingSummary(true);
   };
 
   const linkedBoard = data.linkedBoardId
@@ -284,7 +295,7 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
   return (
     <div
       data-card=""
-      data-editing={isEditingTitle ? '' : undefined}
+      data-editing={isEditingTitle || isEditingSummary ? '' : undefined}
       style={cardInlineStyle}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('application/routeweaver-entity-id')) {
@@ -325,17 +336,32 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
           : 'shadow-lg shadow-black/40 hover:border-slate-400/70'
       } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
     >
-      {data.diffStatus && data.diffStatus !== 'unchanged' && (
-        <div className="pointer-events-none absolute -top-3.5 left-2 z-20">
-          <span
-            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow ${
-              data.diffStatus === 'added'
-                ? 'bg-emerald-600 text-white'
-                : 'bg-amber-500 text-slate-950'
-            }`}
-          >
-            {data.diffStatus === 'added' ? '+新規' : '変化'}
-          </span>
+      {((data.diffStatus && data.diffStatus !== 'unchanged') ||
+        (data.inspectIssues && data.inspectIssues.length > 0)) && (
+        <div className="pointer-events-none absolute -top-3.5 left-2 z-20 flex items-center gap-1">
+          {data.diffStatus && data.diffStatus !== 'unchanged' && (
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow ${
+                data.diffStatus === 'added'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-amber-500 text-slate-950'
+              }`}
+            >
+              {data.diffStatus === 'added' ? '+新規' : '変化'}
+            </span>
+          )}
+          {data.inspectIssues && data.inspectIssues.length > 0 && (
+            <span
+              title={`点検項目: ${data.inspectIssues.join(' / ')}`}
+              className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-500 px-2 py-0.5 text-[9.5px] font-bold text-slate-950 shadow"
+            >
+              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+              <span>{data.inspectIssues[0]}</span>
+              {data.inspectIssues.length > 1 && (
+                <span>+{data.inspectIssues.length - 1}</span>
+              )}
+            </span>
+          )}
         </div>
       )}
       {(saveInfo || loadInfo) && (
@@ -485,6 +511,27 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               <Tag className="h-2.5 w-2.5 shrink-0" />
               <span className="truncate">{view.routeTag}</span>
             </span>
+          )}
+
+          {/* 概要メモをその場で編集するボタン */}
+          {!view.spoilerMasked && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                startSummaryEdit();
+              }}
+              title="概要・内容メモをこの場で編集"
+              className={`nodrag rounded p-1 transition ${
+                isEditingSummary
+                  ? 'bg-indigo-600 text-white'
+                  : isLight
+                  ? 'text-slate-700 hover:bg-white/70 hover:text-indigo-700'
+                  : 'text-slate-400 hover:bg-slate-700 hover:text-indigo-300'
+              }`}
+            >
+              <FileEdit className="h-3 w-3" />
+            </button>
           )}
 
           {/* このノードから別ノードへクリック接続するボタン */}
@@ -766,15 +813,63 @@ export const FlowCardNode = memo(({ id, data, selected }: NodeProps<AppFlowNode>
               </div>
             )}
 
-            {view.summary && (
+            {isEditingSummary && !view.spoilerMasked ? (
+              <div className="space-y-1">
+                <textarea
+                  rows={Math.max(2, Math.min(6, draftSummary.split(/\r\n?|\n/).length))}
+                  autoFocus
+                  placeholder="シーンの概要・メモを入力... (Ctrl+Enter またはフォーカス外れで確定)"
+                  value={draftSummary}
+                  onChange={(e) => {
+                    setDraftSummary(e.target.value);
+                    updateNodeData(id, { summary: e.target.value });
+                  }}
+                  onBlur={() => setIsEditingSummary(false)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+                      e.preventDefault();
+                      setIsEditingSummary(false);
+                    }
+                  }}
+                  className={`nodrag nowheel w-full rounded px-2 py-1 text-xs leading-relaxed outline-none ring-1 ring-indigo-400 ${
+                    isLight ? 'bg-white/95 text-slate-900' : 'bg-slate-800 text-slate-100'
+                  }`}
+                />
+              </div>
+            ) : view.summary ? (
               <p
+                onDoubleClick={view.spoilerMasked ? undefined : startSummaryEdit}
+                title={view.spoilerMasked ? undefined : 'ダブルクリックで概要メモを直接編集'}
                 style={resolvedTextColor ? { color: resolvedTextColor, opacity: 0.85 } : undefined}
-                className={`line-clamp-3 text-xs leading-relaxed whitespace-pre-line ${
-                  resolvedTextColor ? '' : isLight ? 'text-slate-700' : 'text-slate-300/90'
+                className={`line-clamp-3 text-xs leading-relaxed whitespace-pre-line cursor-text rounded px-0.5 -mx-0.5 transition ${
+                  resolvedTextColor
+                    ? ''
+                    : isLight
+                    ? 'text-slate-700 hover:bg-black/5'
+                    : 'text-slate-300/90 hover:bg-white/5'
                 }`}
               >
                 {view.summary}
               </p>
+            ) : (
+              selected &&
+              !view.spoilerMasked && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    startSummaryEdit();
+                  }}
+                  className={`nodrag block w-full rounded border border-dashed px-2 py-1 text-left text-[11px] transition ${
+                    isLight
+                      ? 'border-slate-300/90 text-slate-500 hover:border-indigo-400 hover:bg-white/60 hover:text-indigo-700'
+                      : 'border-slate-700/90 text-slate-400 hover:border-indigo-500/60 hover:bg-slate-800/60 hover:text-indigo-300'
+                  }`}
+                >
+                  ＋ 概要メモを入力...
+                </button>
+              )
             )}
 
             {/* 登場キャラ・要素（共通名簿）バッジ表示 */}

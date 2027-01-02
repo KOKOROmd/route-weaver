@@ -99,13 +99,34 @@ export function isCardDimmed(data: FlowNodeData, filters: CardFilterOptions) {
 
 export type TraceDepthMode = 'direct' | 'hop2' | 'all';
 
-export function getPath(edges: AppFlowEdge[], nodeId: string, mode: TraceDepthMode) {
+export interface TracedPathResult {
+  nodeIds: Set<string>;
+  edgeIds: Set<string>;
+  upstreamNodeIds: Set<string>;
+  downstreamNodeIds: Set<string>;
+  upstreamEdgeIds: Set<string>;
+  downstreamEdgeIds: Set<string>;
+}
+
+export function getPath(
+  edges: AppFlowEdge[],
+  nodeId: string,
+  mode: TraceDepthMode
+): TracedPathResult {
   const nodeIds = new Set([nodeId]);
   const edgeIds = new Set<string>();
+  const upstreamNodeIds = new Set<string>();
+  const downstreamNodeIds = new Set<string>();
+  const upstreamEdgeIds = new Set<string>();
+  const downstreamEdgeIds = new Set<string>();
   const maxDepth = mode === 'all' ? Number.POSITIVE_INFINITY : mode === 'hop2' ? 2 : 1;
 
   for (const from of ['source', 'target'] as const) {
-    const to = from === 'source' ? 'target' : 'source';
+    const isDownstream = from === 'source';
+    const to = isDownstream ? 'target' : 'source';
+    const dirNodes = isDownstream ? downstreamNodeIds : upstreamNodeIds;
+    const dirEdges = isDownstream ? downstreamEdgeIds : upstreamEdgeIds;
+
     const links = new Map<string, AppFlowEdge[]>();
     for (const edge of edges) {
       const list = links.get(edge[from]) ?? [];
@@ -120,8 +141,12 @@ export function getPath(edges: AppFlowEdge[], nodeId: string, mode: TraceDepthMo
       if (curDepth >= maxDepth) continue;
       for (const edge of links.get(id) ?? []) {
         edgeIds.add(edge.id);
+        dirEdges.add(edge.id);
         const nextId = edge[to];
         nodeIds.add(nextId);
+        if (nextId !== nodeId) {
+          dirNodes.add(nextId);
+        }
         if (!depthMap.has(nextId)) {
           depthMap.set(nextId, curDepth + 1);
           queue.push(nextId);
@@ -129,5 +154,12 @@ export function getPath(edges: AppFlowEdge[], nodeId: string, mode: TraceDepthMo
       }
     }
   }
-  return { nodeIds, edgeIds };
+  return {
+    nodeIds,
+    edgeIds,
+    upstreamNodeIds,
+    downstreamNodeIds,
+    upstreamEdgeIds,
+    downstreamEdgeIds,
+  };
 }

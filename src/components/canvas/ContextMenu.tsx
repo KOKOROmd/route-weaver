@@ -19,7 +19,10 @@ export function ContextMenu({ menu, selected, close }: {
   const { screenToFlowPosition, fitView } = useReactFlow();
   const { type, id } = menu;
   const s = useFlowStore.getState();
-  const node = s.getActiveBoard().nodes.find(n => n.id === id);
+  const activeBoard = s.getActiveBoard();
+  const node = activeBoard.nodes.find(n => n.id === id);
+  const edge = type === 'edge' ? activeBoard.edges.find(e => e.id === id) : undefined;
+  const hasEdgeLabelOffset = Boolean(edge?.data?.labelOffsetX || edge?.data?.labelOffsetY);
   const lane = type === 'node' && node?.data.kind === 'lane';
   const ids = type === 'selection' ? selected : id;
   const pos = () => screenToFlowPosition({ x: menu.x, y: menu.y });
@@ -52,6 +55,7 @@ export function ContextMenu({ menu, selected, close }: {
       </>}
       {type === 'edge' && <>
         {item('ラベル編集', () => useFlowStore.setState({ editingEdgeId: id }))}
+        {hasEdgeLabelOffset && item('ラベル位置をリセット', () => s.updateEdgeProps(id, { labelOffsetX: 0, labelOffsetY: 0 }))}
         {item('中間にノード挿入', () => s.insertNodeOnEdge(id))}
         {item('向き反転', () => s.reverseEdge(id))}
         {item('削除', () => s.deleteEdge(id))}

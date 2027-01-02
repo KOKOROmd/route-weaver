@@ -2,7 +2,13 @@ import { getHiddenNodeIds } from '../../utils/spoiler';
 import { resolveEdgeHandles } from '../../utils/autoLayout';
 import { getPath, isCardDimmed } from '../../utils/emphasis';
 import { computeFlowBoardDiff } from '../../utils/boardDiff';
+import { checkBoard } from '../../utils/boardCheck';
 import { matchesEdgeText } from '../../utils/search';
+import {
+  computeSmartGuides,
+  snapToGridValue,
+  type SmartGuideLine,
+} from '../../utils/smartGuides';
 import {
   extractProjectFromPngBuffer,
   extractProjectFromSvgString,
@@ -13,6 +19,9 @@ import { parseMermaidFlowchart } from '../../utils/mermaidImport';
 import { parseFlowCsvImport } from '../../utils/formats';
 import { ShortcutHelp } from './ShortcutHelp';
 import { FlowLegend } from './FlowLegend';
+import { CanvasCreationBar } from './CanvasCreationBar';
+import { ConnectCreateMenu, type ConnectCreateState } from './ConnectCreateMenu';
+import { SmartGuideOverlay } from './SmartGuideOverlay';
 import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import {
   ReactFlow,
@@ -21,11 +30,16 @@ import {
   BackgroundVariant,
   ConnectionMode,
   MarkerType,
+  NodeChangeset,
+  Position,
   SelectionMode,
   useReactFlow,
   useViewportStore,
   type NodeTypes,
   type EdgeTypes,
+  type OnConnectEnd,
+  type OnConnectStart,
+  type OnNodesChange,
 } from '@xyflow/react';
 import {
   AlignCenterHorizontal,
@@ -92,8 +106,33 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
   const showHelp = useFlowStore((s) => s.showHelp);
   const lod = useFlowStore((s) => s.ui.lod);
   const focusHighlight = useFlowStore((s) => s.ui.focusHighlight);
+  const showInspectMarkers = useFlowStore((s) => s.ui.showInspectMarkers);
+  const showLeft = useFlowStore((s) => s.ui.showLeft);
+  const leftSidebarTab = useFlowStore((s) => s.leftSidebarTab);
   const zoomedOut = useViewportStore((s) => s.transform[2] < 0.55);
   const [menu, setMenu] = useState<MenuTarget | null>(null);
+  const [connectCreateTarget, setConnectCreateTarget] =
+    useState<ConnectCreateState | null>(null);
+  const [smartGuides, setSmartGuides] = useState<SmartGuideLine[]>([]);
+  const connectStartClientRef = useRef<{ x: number; y: number } | null>(null);
+  const altPressedRef = useRef(false);
+
+  useEffect(() => {
+    const syncAlt = (e: KeyboardEvent) => {
+      altPressedRef.current = e.altKey;
+    };
+    const clearAlt = () => {
+      altPressedRef.current = false;
+    };
+    window.addEventListener('keydown', syncAlt);
+    window.addEventListener('keyup', syncAlt);
+    window.addEventListener('blur', clearAlt);
+    return () => {
+      window.removeEventListener('keydown', syncAlt);
+      window.removeEventListener('keyup', syncAlt);
+      window.removeEventListener('blur', clearAlt);
+    };
+  }, []);
   const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(CONTROLS_COLLAPSED_KEY) === '1';
@@ -221,6 +260,25 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
     return computeFlowBoardDiff(diffBaseBoard, board);
   }, [diffBaseBoard, board]);
 
+  // 点検マーカー（点検タブ表示中 または 常時表示ON時）
+  const shouldShowInspect =
+    !exporting && (showInspectMarkers || (showLeft && leftSidebarTab === '点検'));
+  const inspectMap = useMemo(() => {
+    if (!shouldShowInspect) return null;
+    const res = checkBoard(project, board.id);
+    const map = new Map<string, string[]>();
+    const pushIssue = (id: string, label: string) => {
+      const list = map.get(id) ?? [];
+      list.push(label);
+      map.set(id, list);
+    };
+    for (const id of res.unreachable) pushIssue(id, '未到達');
+    for (const id of res.noDestination) pushIssue(id, '遷移先未設定');
+    for (const id of res.deadEnd) pushIssue(id, '行き止まり');
+    for (const id of res.singleBranch) pushIssue(id, '選択肢不足');
+    return map;
+  }, [shouldShowInspect, project, board]);
+
   const selected = useMemo(
     () =>
       board.nodes.filter(
@@ -269,6 +327,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         return {
           nodeIds: new Set([he.source, he.target]),
           edgeIds: new Set([he.id]),
+          upstreamNodeIds: new Set([he.source]),
+          downstreamNodeIds: new Set([he.target]),
+          upstreamEdgeIds: new Set<string>(),
+          downstreamEdgeIds: new Set([he.id]),
         };
       }
     }
@@ -346,7 +408,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
       else if (diffStatus === 'changed') classes.push('rw-diff-changed');
 
       if (path && n.id !== focusAnchorId) {
-        if (path.nodeIds.has(n.id)) classes.push('rw-path');
+        const inUp = path.upstreamNodeIds.has(n.id);
+        const inDown = path.downstreamNodeIds.has(n.id);
+        if (inUp && inDown) classes.push('rw-path-both');
+        else if (inUp) classes.push('rw-path-up');
+        else if (inDown) classes.push('rw-path-down');
+        else if (path.nodeIds.has(n.id)) classes.push('rw-path');
         else if (!dimmed.has(n.id)) classes.push('rw-path-dim');
       } else if (
         !exporting &&
@@ -357,12 +424,22 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         classes.push('rw-path-dim');
       }
 
-      const nextData =
-        diffStatus && diffStatus !== 'unchanged'
-          ? { ...n.data, diffStatus }
-          : n.data.diffStatus
-          ? { ...n.data, diffStatus: undefined }
-          : n.data;
+      const inspectIssues = inspectMap?.get(n.id);
+      let nextData = n.data;
+      const desiredDiff =
+        diffStatus && diffStatus !== 'unchanged' ? diffStatus : undefined;
+      const desiredInspect =
+        inspectIssues && inspectIssues.length > 0 ? inspectIssues : undefined;
+      if (
+        nextData.diffStatus !== desiredDiff ||
+        nextData.inspectIssues !== desiredInspect
+      ) {
+        nextData = {
+          ...nextData,
+          diffStatus: desiredDiff,
+          inspectIssues: desiredInspect,
+        };
+      }
 
       return {
         ...n,
@@ -378,6 +455,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
     selectedNodeId,
     exporting,
     boardDiff,
+    inspectMap,
     path,
     hoveredNodeId,
     card,
@@ -400,7 +478,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
       delete viewportSource.get;
     };
   }, [getViewport]);
-  useEffect(() => setMenu(null), [project.id, board.id]);
+  useEffect(() => {
+    setMenu(null);
+    setConnectCreateTarget(null);
+    setSmartGuides([]);
+  }, [project.id, board.id]);
 
   function openMenu(e: React.MouseEvent | MouseEvent, type: MenuTarget['type'], id = '') {
     if (isInput(e.target)) return;
@@ -546,8 +628,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         if (!e.repeat) useFlowStore.getState().duplicateNode(selected.map((n) => n.id));
         return;
       }
+      if (!e.repeat && plain && key === 'f2' && selectedNodeId) {
+        const targetNode = board.nodes.find((n) => n.id === selectedNodeId);
+        if (targetNode && !targetNode.data.spoilerMasked) {
+          useFlowStore.setState({ titleEditNodeId: targetNode.id });
+          return;
+        }
+      }
       if (!e.repeat && plain && card && !card.data.spoilerMasked) {
-        if (key === 'f2') useFlowStore.setState({ titleEditNodeId: card.id });
         if (key === 'tab') {
           e.preventDefault();
           useFlowStore.getState().addConnectedChild(card.id, e.shiftKey ? 'right' : 'down');
@@ -605,6 +693,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
     showHelp,
     menu,
     selected,
+    selectedNodeId,
+    board.nodes,
     selectedEdges,
     card,
     undo,
@@ -702,6 +792,25 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         matchesEdgeText(edge, searchQuery);
 
       const onPath = path?.edgeIds.has(edge.id);
+      const inUp = Boolean(path?.upstreamEdgeIds.has(edge.id));
+      const inDown = Boolean(path?.downstreamEdgeIds.has(edge.id));
+      const pathDirection: FlowEdgeRenderMeta['pathDirection'] =
+        inUp && inDown ? 'both' : inUp ? 'up' : inDown ? 'down' : undefined;
+      const pathStrokeHex =
+        pathDirection === 'up'
+          ? palette.isLight
+            ? '#7c3aed'
+            : '#a78bfa'
+          : pathDirection === 'down'
+          ? palette.isLight
+            ? '#0284c7'
+            : '#38bdf8'
+          : pathDirection === 'both'
+          ? palette.isLight
+            ? '#0d9488'
+            : '#2dd4bf'
+          : null;
+
       const fade =
         !edge.selected &&
         !searchMatched &&
@@ -730,7 +839,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         ? customHex
         : colorKey
         ? ACCENT_COLORS[colorKey]?.hex ?? '#6366f1'
-        : edge.selected || onPath
+        : edge.selected
+        ? palette.selectedEdgeHex
+        : pathStrokeHex
+        ? pathStrokeHex
+        : onPath
         ? palette.selectedEdgeHex
         : palette.defaultEdgeHex;
 
@@ -751,6 +864,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         searchMatched,
         diffStatus,
         aggregatedCount,
+        pathDirection,
       };
 
       return {
@@ -911,6 +1025,142 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
   const allMultiMinimized =
     multiSelectedCards.length > 0 &&
     multiSelectedCards.every((n) => Boolean(n.data.minimized));
+
+  // カードドラッグ時のスマートガイド（整列スナップ補助線）＋15pxグリッド制御
+  const handleNodesChange: OnNodesChange<AppFlowNode> = useCallback(
+    (changes) => {
+      const list = changes.toArray();
+      const draggingPosChanges = list.filter(
+        (c): c is Extract<(typeof list)[number], { type: 'position' }> =>
+          c.type === 'position' && Boolean(c.dragging && c.position)
+      );
+      const endedPosChanges = list.some(
+        (c) => c.type === 'position' && c.dragging === false
+      );
+
+      let nextChangeset = changes;
+
+      if (draggingPosChanges.length === 1) {
+        const dc = draggingPosChanges[0];
+        const movingNode = viewNodes.find((n) => n.id === dc.id);
+        if (movingNode && dc.position) {
+          const snapped = computeSmartGuides(
+            movingNode,
+            dc.position,
+            viewNodes,
+            altPressedRef.current
+          );
+          setSmartGuides(snapped.guides);
+          nextChangeset = new NodeChangeset(
+            list.map((c) =>
+              c.type === 'position' && c.id === dc.id
+                ? { ...c, position: snapped.position }
+                : c
+            )
+          );
+        }
+      } else if (draggingPosChanges.length >= 2) {
+        if (smartGuides.length > 0) setSmartGuides([]);
+        if (!altPressedRef.current) {
+          const first = draggingPosChanges[0].position!;
+          const dx = snapToGridValue(first.x) - first.x;
+          const dy = snapToGridValue(first.y) - first.y;
+          nextChangeset = new NodeChangeset(
+            list.map((c) =>
+              c.type === 'position' && c.dragging && c.position
+                ? {
+                    ...c,
+                    position: {
+                      x: Math.round(c.position.x + dx),
+                      y: Math.round(c.position.y + dy),
+                    },
+                  }
+                : c
+            )
+          );
+        }
+      } else if (endedPosChanges) {
+        setSmartGuides([]);
+      }
+
+      onNodesChange(nextChangeset);
+      if (isBoxSelectingRef.current) {
+        syncBoxSelectionEdges();
+      }
+    },
+    [viewNodes, smartGuides.length, onNodesChange, syncBoxSelectionEdges]
+  );
+
+  // ハンドルから空白へドロップしたときの新規作成メニュー起動
+  const handleConnectStart: OnConnectStart = useCallback((event) => {
+    const pt = 'touches' in event ? event.touches[0] : event;
+    connectStartClientRef.current = pt
+      ? { x: pt.clientX, y: pt.clientY }
+      : null;
+  }, []);
+
+  const handleConnectEnd: OnConnectEnd = useCallback(
+    (event, connectionState) => {
+      const startPt = connectStartClientRef.current;
+      connectStartClientRef.current = null;
+      if (connectMode || laneLinkTargetLaneId) return;
+      if (
+        connectionState.isValid ||
+        !connectionState.fromNode ||
+        connectionState.toNode
+      ) {
+        return;
+      }
+
+      const origin = board.nodes.find(
+        (n) => n.id === connectionState.fromNode.id
+      );
+      if (
+        !origin ||
+        origin.data.kind === 'lane' ||
+        origin.data.spoilerMasked
+      ) {
+        return;
+      }
+
+      const targetEl = event.target as HTMLElement | null;
+      if (
+        targetEl?.closest('.react-flow__node-flowCard') ||
+        targetEl?.closest('[data-minimap-obstacle="true"]') ||
+        targetEl?.closest('.draggable-minimap-container')
+      ) {
+        return;
+      }
+
+      const pt =
+        'changedTouches' in event ? event.changedTouches[0] : event;
+      if (!pt) return;
+      if (
+        startPt &&
+        Math.hypot(pt.clientX - startPt.x, pt.clientY - startPt.y) < 26
+      ) {
+        return;
+      }
+
+      const flowPos = screenToFlowPosition(
+        { x: pt.clientX, y: pt.clientY },
+        { snapToGrid: false }
+      );
+      const reverseDirection =
+        connectionState.fromPosition === Position.Top ||
+        connectionState.fromPosition === Position.Left;
+
+      setConnectCreateTarget({
+        clientX: pt.clientX,
+        clientY: pt.clientY,
+        flowPos,
+        fromNodeId: origin.id,
+        fromNodeTitle: origin.data.title || '無題',
+        reverseDirection,
+      });
+    },
+    [connectMode, laneLinkTargetLaneId, board.nodes, screenToFlowPosition]
+  );
 
   return (
     <div
@@ -1242,9 +1492,19 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
           close={() => setMenu(null)}
         />
       )}
+      {connectCreateTarget && (
+        <ConnectCreateMenu
+          target={connectCreateTarget}
+          onClose={() => setConnectCreateTarget(null)}
+        />
+      )}
+      {!exporting && <SmartGuideOverlay guides={smartGuides} />}
       <ReactFlow
         disableKeyboardA11y={showHelp}
-        onMoveStart={() => setMenu(null)}
+        onMoveStart={() => {
+          setMenu(null);
+          setConnectCreateTarget(null);
+        }}
         onPaneContextMenu={(e) => openMenu(e, 'pane')}
         onNodeContextMenu={(e, n) => openMenu(e, 'node', n.id)}
         onEdgeContextMenu={(e, edge) => {
@@ -1289,12 +1549,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         edges={styledEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        onNodesChange={(changes) => {
-          onNodesChange(changes);
-          if (isBoxSelectingRef.current) {
-            syncBoxSelectionEdges();
-          }
-        }}
+        onNodesChange={handleNodesChange}
         onEdgesChange={(changes) => {
           onEdgesChange(changes);
           if (isBoxSelectingRef.current) {
@@ -1302,9 +1557,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
           }
         }}
         onConnect={onConnect}
+        onConnectStart={handleConnectStart}
+        onConnectEnd={handleConnectEnd}
         onReconnect={onReconnect}
         edgesReconnectable
         onNodeDragStart={() => pushSnapshot()}
+        onNodeDragStop={() => setSmartGuides([])}
         onBeforeDelete={async ({ nodes, edges }) => {
           if (nodes.length || edges.length) pushSnapshot();
           return true;
@@ -1353,6 +1611,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         }}
         onPaneClick={() => {
           useFlowStore.setState({ editingEdgeId: null, selectedEntityId: null });
+          setConnectCreateTarget(null);
           setSelectedNodeId(null);
           setSelectedEdgeId(null);
           setHoveredNodeId(null);
@@ -1366,8 +1625,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         }}
         zoomOnDoubleClick={false}
         connectionMode={ConnectionMode.Loose}
-        snapToGrid
-        snapGrid={[15, 15]}
+        snapToGrid={false}
         fitView
         fitViewOptions={{ padding: 0.18 }}
         minZoom={0.05}
@@ -1382,6 +1640,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({ canvasWrapperRef, export
         />
         {/* 左上：折りたたみ可能な自動凡例（使用中のノード種別・線種・SAVE/LOADのみ表示） */}
         {!exporting && <FlowLegend nodes={viewNodes} edges={styledEdges} />}
+
+        {/* 下部中央：フローティング作成・接続ドックバー */}
+        {!exporting && <CanvasCreationBar />}
 
         {/* 左下：折りたたみ可能なズーム・ロックコントロール */}
         {!exporting && (

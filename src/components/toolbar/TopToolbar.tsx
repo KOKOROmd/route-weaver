@@ -1,6 +1,5 @@
 import { useDismiss } from '../common/useDismiss';
-import { applySpoilers, getHiddenNodeIds, spoilExceptStart } from '../../utils/spoiler';
-import { findFreePosition } from '../../utils/nodeDimensions';
+import { getHiddenNodeIds, spoilExceptStart } from '../../utils/spoiler';
 import {
   collectBoardSearchMatches,
   collectCrossBoardSearchMatches,
@@ -13,22 +12,12 @@ import {
   FolderOpen,
   PanelLeft,
   PanelRight,
-  Play,
   PlayCircle,
-  Clapperboard,
-  GitBranch,
-  ShieldCheck,
-  ExternalLink,
-  Flag,
-  StickyNote,
-  Layers,
   Undo2,
   Redo2,
   ArrowDownWideNarrow,
   ArrowRightFromLine,
   LayoutGrid,
-  Link2,
-  BoxSelect,
   Minimize2,
   Maximize,
   Maximize2,
@@ -47,16 +36,17 @@ import {
   PenTool,
   ChevronUp,
   ChevronDown,
+  AlertTriangle,
+  Plus,
   X,
 } from 'lucide-react';
 import { useFlowStore } from '../../store/useFlowStore';
 import type {
-  AccentColor,
   EdgeLineStyle,
   FlowNodeKind,
   UiThemeMode,
 } from '../../types/flowchart';
-import { NODE_KIND_META, UI_THEMES } from '../../utils/colors';
+import { ACCENT_COLORS, NODE_KIND_META, UI_THEMES } from '../../utils/colors';
 
 interface TopToolbarProps {
   onToggleLeft: () => void;
@@ -67,30 +57,6 @@ interface TopToolbarProps {
   onOpenQuickImport: () => void;
   onOpenPlaytest: () => void;
 }
-
-const QUICK_NODE_BUTTONS: {
-  kind: Exclude<FlowNodeKind, 'lane'>;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  accentDark: string;
-  accentLight: string;
-}[] = [
-  { kind: 'start', label: '開始', icon: Play, accentDark: 'text-emerald-300', accentLight: 'text-emerald-600' },
-  { kind: 'scene', label: 'シーン', icon: Clapperboard, accentDark: 'text-indigo-300', accentLight: 'text-indigo-600' },
-  { kind: 'branch', label: '分岐', icon: GitBranch, accentDark: 'text-amber-300', accentLight: 'text-amber-600' },
-  { kind: 'condition', label: '判定', icon: ShieldCheck, accentDark: 'text-teal-300', accentLight: 'text-teal-600' },
-  { kind: 'portal', label: '遷移', icon: ExternalLink, accentDark: 'text-violet-300', accentLight: 'text-violet-600' },
-  { kind: 'ending', label: '結末', icon: Flag, accentDark: 'text-rose-300', accentLight: 'text-rose-600' },
-  { kind: 'note', label: 'メモ', icon: StickyNote, accentDark: 'text-slate-300', accentLight: 'text-slate-600' },
-];
-
-const SWIMLANE_PRESETS = [
-  { label: 'Turn 1〜4', items: 'Turn 1, Turn 2, Turn 3, Turn 4', color: 'indigo' as AccentColor },
-  { label: '春・夏・秋・冬', items: '春, 夏, 秋, 冬', color: 'emerald' as AccentColor },
-  { label: '第1話〜第4話', items: '第1話：導入, 第2話：展開, 第3話：転換, 第4話：結末', color: 'sky' as AccentColor },
-  { label: '共通 / 聖女 / 勇者', items: '共通ルート, 聖女ルート, 勇者ルート', color: 'violet' as AccentColor },
-  { label: '朝・昼・夕・夜', items: '朝フェーズ, 昼フェーズ, 夕方フェーズ, 夜フェーズ', color: 'amber' as AccentColor },
-];
 
 const THEME_OPTIONS: {
   mode: UiThemeMode;
@@ -105,11 +71,15 @@ const THEME_OPTIONS: {
 function Dropdown({
   label,
   hasBadge,
+  align = 'right',
+  buttonClassName,
   children,
   closeOnButtonClick = true,
 }: {
   label: React.ReactNode;
   hasBadge?: boolean;
+  align?: 'left' | 'right';
+  buttonClassName?: string;
   children: React.ReactNode;
   closeOnButtonClick?: boolean;
 }) {
@@ -117,10 +87,13 @@ function Dropdown({
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, () => setOpen(false));
   return (
-    <div className="relative" ref={open ? ref : null}>
+    <div className="relative shrink-0" ref={open ? ref : null}>
       <button
         type="button"
-        className="inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition"
+        className={
+          buttonClassName ??
+          'inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition'
+        }
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -130,7 +103,9 @@ function Dropdown({
       </button>
       {open && (
         <div
-          className="theme-surface absolute right-0 top-full z-50 mt-1 flex max-h-[72vh] w-max max-w-[92vw] flex-col gap-1.5 overflow-auto rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs text-slate-100 shadow-2xl"
+          className={`theme-surface absolute ${
+            align === 'left' ? 'left-0' : 'right-0'
+          } top-full z-50 mt-1 flex max-h-[75vh] w-max max-w-[92vw] flex-col gap-1.5 overflow-auto rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs text-slate-100 shadow-2xl`}
           onClick={(e) => {
             if (
               closeOnButtonClick &&
@@ -159,6 +134,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const lod = useFlowStore((s) => s.ui.lod);
   const sketchStyle = useFlowStore((s) => s.ui.sketchStyle);
   const focusHighlight = useFlowStore((s) => s.ui.focusHighlight);
+  const showInspectMarkers = useFlowStore((s) => s.ui.showInspectMarkers);
   const setUi = useFlowStore((s) => s.setUi);
   const saveFocus = useFlowStore((s) => s.saveFocus);
   const toggleSaveFocus = useFlowStore((s) => s.toggleSaveFocus);
@@ -167,7 +143,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const setUiTheme = useFlowStore((s) => s.setUiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
-  const { fitView, screenToFlowPosition } = useReactFlow();
+  const { fitView } = useReactFlow();
 
   const project = useFlowStore(
     (s) => s.projects.find((p) => p.id === s.activeProjectId) ?? s.projects[0]
@@ -185,28 +161,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
   const boardHistory = useFlowStore((s) => s.boardHistory);
   const goBackBoard = useFlowStore((s) => s.goBackBoard);
-  const addNode = useFlowStore((s) => s.addNode);
-  const addCentered = (kind: FlowNodeKind) => {
-    const rect = document.querySelector('.react-flow')?.getBoundingClientRect();
-    if (!rect) return;
-    const center = screenToFlowPosition(
-      {
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
-      },
-      { snapToGrid: false }
-    );
-    const size =
-      kind === 'lane' ? { width: 760, height: 280 } : { width: 300, height: 150 };
-    addNode(kind, findFreePosition(center, size, board.nodes));
-  };
   const traceMode = useFlowStore((s) => s.traceMode);
-  const addSwimlaneBatch = useFlowStore((s) => s.addSwimlaneBatch);
-
-  const connectMode = useFlowStore((s) => s.connectMode);
-  const setConnectMode = useFlowStore((s) => s.setConnectMode);
-  const selectionMode = useFlowStore((s) => s.selectionMode);
-  const setSelectionMode = useFlowStore((s) => s.setSelectionMode);
+  const addBoard = useFlowStore((s) => s.addBoard);
 
   const undo = useFlowStore((s) => s.undo);
   const redo = useFlowStore((s) => s.redo);
@@ -238,11 +194,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const setActiveBoard = useFlowStore((s) => s.setActiveBoard);
   const requestFocusEdge = useFlowStore((s) => s.requestFocusEdge);
 
-  const [showLaneMenu, setShowLaneMenu] = useState(false);
-  const [laneText, setLaneText] = useState('Turn 1, Turn 2, Turn 3');
-  const [laneOrientation, setLaneOrientation] = useState<'horizontal' | 'vertical'>(
-    'horizontal'
-  );
+  const [quickBoardName, setQuickBoardName] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
   const activeHit = useRef<HTMLButtonElement>(null);
@@ -280,6 +232,21 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     };
   }, [cardNodes, hidden]);
 
+  const groupedBoards = useMemo(() => {
+    const groups: { category: string; items: typeof project.boards }[] = [];
+    const map = new Map<string, typeof project.boards>();
+    for (const b of project.boards) {
+      const cat = b.category || '未分類';
+      if (!map.has(cat)) {
+        const arr: typeof project.boards = [];
+        map.set(cat, arr);
+        groups.push({ category: cat, items: arr });
+      }
+      map.get(cat)!.push(b);
+    }
+    return groups;
+  }, [project.boards]);
+
   // Ctrl+F / Ctrl+K で検索欄にフォーカス
   useEffect(() => {
     const focusSearch = (e: KeyboardEvent) => {
@@ -302,7 +269,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     return () => window.removeEventListener('keydown', focusSearch);
   }, []);
 
-  // 現在ボード内一致（フィルタも含む）＆ 全ボード横断検索一致（ノード＋エッジラベル）
   const boardMatches = useMemo(
     () =>
       collectBoardSearchMatches(
@@ -321,9 +287,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     [project, searchQuery]
   );
 
-  // 巡回ナビの対象リスト（クエリ検索中は全ボード横断ヒット、フィルタのみのときは現在ボード内ヒット）
   const cycleTargets =
     searchQuery.trim() !== '' ? crossBoardHits : boardMatches;
+
+  const activeFilterCount =
+    (filterKind ? 1 : 0) +
+    (filterRouteTag ? 1 : 0) +
+    (filterLocation ? 1 : 0) +
+    (saveFocus ? 1 : 0) +
+    (loadFocus ? 1 : 0);
 
   const hasActiveSearchOrFilter =
     searchQuery.trim() !== '' ||
@@ -362,6 +334,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     filterEdgeLineStyle !== '' ||
     traceMode !== 'direct' ||
     sketchStyle ||
+    showInspectMarkers ||
     Boolean(diffCompareBoardId && diffCompareBoardId !== board.id);
 
   const groupBoxClass = isLight
@@ -372,16 +345,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     ? 'text-slate-700 hover:bg-white hover:text-slate-950 hover:shadow-xs'
     : 'text-slate-200 hover:bg-slate-800 hover:text-white';
 
+  const boardColorHex = ACCENT_COLORS[board.color]?.hex ?? '#6366f1';
+
   return (
     <header
-      className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 z-20 transition-colors ${
+      className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 z-20 transition-colors ${
         isLight
           ? 'border-slate-200 bg-white/95 text-slate-800'
           : 'border-slate-800 bg-slate-900/95 text-slate-100'
       }`}
     >
-      {/* 左側：戻るボタン＋ノード追加＋接続/範囲選択＋Undo/Redo・整列・最小化・全体表示 */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* 左側：パネル開閉＋戻る＋現在ボードスイッチャー＋Undo/Redo・整列・最小化・全体表示 */}
+      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
         <button
           type="button"
           onClick={onToggleLeft}
@@ -390,12 +365,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <PanelLeft className="h-4 w-4" />
         </button>
+
         {boardHistory.length > 0 && (
           <button
             type="button"
             onClick={goBackBoard}
             title="ジャンプ前のボードへ戻る"
-            className={`mr-0.5 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
               isLight
                 ? 'border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100'
                 : 'border-violet-500/40 bg-violet-950/50 text-violet-200 hover:bg-violet-900/60'
@@ -406,174 +382,102 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </button>
         )}
 
-        {/* ノード追加パレット */}
-        <div className={`flex items-center gap-0.5 rounded-xl border p-1 ${groupBoxClass}`}>
-          {QUICK_NODE_BUTTONS.map((btn) => {
-            const Icon = btn.icon;
-            return (
-              <button
-                key={btn.kind}
-                type="button"
-                onClick={() => addCentered(btn.kind)}
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition ${toolBtnClass}`}
-              >
-                <Icon
-                  className={`h-3.5 w-3.5 ${
-                    isLight ? btn.accentLight : btn.accentDark
-                  }`}
-                />
-                <span>{btn.label}</span>
-              </button>
-            );
-          })}
+        {/* 現在ボード名 ＆ クイックスイッチャー */}
+        <Dropdown
+          align="left"
+          buttonClassName={`inline-flex max-w-[220px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+            isLight
+              ? 'border-slate-200 bg-slate-50 text-slate-900 hover:border-indigo-300 hover:bg-white'
+              : 'border-slate-700/90 bg-slate-950/90 text-slate-100 hover:border-indigo-500/60 hover:bg-slate-800'
+          }`}
+          label={
+            <>
+              <span
+                style={{ backgroundColor: boardColorHex }}
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+              />
+              <span className="truncate">{board.name}</span>
+            </>
+          }
+        >
+          <div className="w-64 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <span className="font-semibold">ルート / 話数を切り替え</span>
+              <span>全 {project.boards.length} 件</span>
+            </div>
 
-          {/* レーン・時間軸枠メニュー */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowLaneMenu((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition ${
-                isLight
-                  ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
-                  : 'border-sky-500/30 bg-sky-950/40 text-sky-200 hover:bg-sky-900/50'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5 text-sky-500" />
-              <span>枠/レーン</span>
-            </button>
-
-            {showLaneMenu && (
-              <div className="theme-surface absolute left-0 top-full mt-2 w-80 rounded-xl border border-slate-700 bg-slate-900 p-3.5 text-slate-100 shadow-2xl z-50 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-50">
-                    時間軸・ルート枠（レーン）を追加
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowLaneMenu(false)}
-                    className="text-slate-400 hover:text-slate-50"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    addCentered('lane');
-                    setShowLaneMenu(false);
-                  }}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700 transition"
-                >
-                  ＋ 単体のグループ枠を1つ配置
-                </button>
-
-                <div className="border-t border-slate-800 pt-2.5 space-y-2">
-                  <div className="text-[11px] font-semibold text-sky-300">
-                    複数レーンを一括整列生成
+            <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
+              {groupedBoards.map((group) => (
+                <div key={group.category} className="space-y-0.5">
+                  <div className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {group.category}
                   </div>
-                  <div className="flex flex-wrap gap-1">
-                    {SWIMLANE_PRESETS.map((p) => (
+                  {group.items.map((b) => {
+                    const active = b.id === board.id;
+                    const hex = ACCENT_COLORS[b.color]?.hex ?? '#6366f1';
+                    const cnt = b.nodes.filter((n) => n.data.kind !== 'lane').length;
+                    return (
                       <button
-                        key={p.label}
+                        key={b.id}
                         type="button"
-                        onClick={() => setLaneText(p.items)}
-                        className="rounded bg-slate-800 px-2 py-0.5 text-[10.5px] text-slate-300 hover:bg-sky-700 hover:text-white transition"
+                        data-close-dropdown="true"
+                        onClick={() => setActiveBoard(b.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
+                          active
+                            ? 'bg-indigo-600 font-bold text-white'
+                            : 'text-slate-200 hover:bg-slate-800'
+                        }`}
                       >
-                        {p.label}
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span
+                            style={{ backgroundColor: hex }}
+                            className="h-2 w-2 shrink-0 rounded-full"
+                          />
+                          <span className="truncate">{b.name}</span>
+                        </span>
+                        <span className="shrink-0 text-[10px] opacity-75">
+                          {cnt}
+                        </span>
                       </button>
-                    ))}
-                  </div>
-
-                  <input
-                    type="text"
-                    value={laneText}
-                    onChange={(e) => setLaneText(e.target.value)}
-                    placeholder="カンマ区切り (例: Turn 1, Turn 2, Turn 3)"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-50 outline-none focus:border-sky-500"
-                  />
-
-                  <div className="flex items-center gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setLaneOrientation('horizontal')}
-                      className={`flex-1 rounded-lg border py-1 text-[11px] font-medium ${
-                        laneOrientation === 'horizontal'
-                          ? 'border-sky-500 bg-sky-950/60 text-sky-200'
-                          : 'border-slate-800 bg-slate-950 text-slate-400'
-                      }`}
-                    >
-                      横段（上から下へ進行）
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLaneOrientation('vertical')}
-                      className={`flex-1 rounded-lg border py-1 text-[11px] font-medium ${
-                        laneOrientation === 'vertical'
-                          ? 'border-sky-500 bg-sky-950/60 text-sky-200'
-                          : 'border-slate-800 bg-slate-950 text-slate-400'
-                      }`}
-                    >
-                      縦列（ルート・章並列）
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      addSwimlaneBatch({
-                        titles: laneText.split(/[、,]/),
-                        orientation: laneOrientation,
-                        color: 'sky',
-                      });
-                      setShowLaneMenu(false);
-                    }}
-                    className="w-full rounded-lg bg-sky-600 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition"
-                  >
-                    一括配置する
-                  </button>
+                    );
+                  })}
                 </div>
-              </div>
-            )}
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!quickBoardName.trim()) return;
+                addBoard({
+                  name: quickBoardName.trim(),
+                  category: board.category || '個別ルート',
+                  color: 'sky',
+                });
+                setQuickBoardName('');
+              }}
+              className="flex gap-1 border-t border-slate-800 pt-2"
+            >
+              <input
+                type="text"
+                value={quickBoardName}
+                onChange={(e) => setQuickBoardName(e.target.value)}
+                placeholder="新規ルート名を入力..."
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-indigo-500"
+              />
+              <button
+                type="submit"
+                disabled={!quickBoardName.trim()}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+              >
+                <Plus className="h-3 w-3" />
+                追加
+              </button>
+            </form>
           </div>
-        </div>
+        </Dropdown>
 
-        {/* 範囲選択モードボタン */}
-        <button
-          type="button"
-          aria-pressed={selectionMode}
-          onClick={() => setSelectionMode(!selectionMode)}
-          title="ドラッグで範囲選択し、選択した要素の設定を一律変更できます（ショートカット: S / 通常時は Shift+ドラッグ）"
-          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
-            selectionMode
-              ? 'border-indigo-500 bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : isLight
-              ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
-              : 'border-indigo-500/40 bg-indigo-950/40 text-indigo-300 hover:bg-indigo-900/50'
-          }`}
-        >
-          <BoxSelect className="h-3.5 w-3.5" />
-          <span>{selectionMode ? '範囲選択中' : '範囲選択'}</span>
-        </button>
-
-        {/* クリック接続・切り離しモードボタン */}
-        <button
-          type="button"
-          onClick={() => setConnectMode(!connectMode)}
-          title="クリックだけで既存ノード同士を接続・切り離しできるモード"
-          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
-            connectMode
-              ? 'border-emerald-500 bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
-              : isLight
-              ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-              : 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50'
-          }`}
-        >
-          <Link2 className="h-3.5 w-3.5" />
-          <span>{connectMode ? '接続モード中' : '接続 / 切離'}</span>
-        </button>
-
-        {/* Undo/Redo・自動整列・被り解消・一括最小化・全体表示 */}
+        {/* Undo/Redo・自動整列・一括最小化・全体表示 */}
         <div className={`flex items-center gap-0.5 rounded-xl border p-1 ${groupBoxClass}`}>
           <button
             type="button"
@@ -600,7 +504,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           />
 
-          <Dropdown label="整列">
+          <Dropdown align="left" label="整列">
             <button
               type="button"
               data-close-dropdown="true"
@@ -659,12 +563,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </button>
           </Dropdown>
 
-          <div
-            className={`mx-0.5 h-4 w-px ${
-              isLight ? 'bg-slate-300' : 'bg-slate-800'
-            }`}
-          />
-
           <button
             type="button"
             onClick={() => setAllNodesMinimized(!allMinimized)}
@@ -678,12 +576,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             {allMinimized ? (
               <>
                 <Maximize2 className="h-3.5 w-3.5 text-sky-500" />
-                <span>全展開</span>
+                <span className="hidden xl:inline">全展開</span>
               </>
             ) : (
               <>
                 <Minimize2 className="h-3.5 w-3.5 text-sky-500" />
-                <span>全最小化</span>
+                <span className="hidden xl:inline">全最小化</span>
               </>
             )}
           </button>
@@ -695,12 +593,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${toolBtnClass}`}
           >
             <Maximize className="h-3.5 w-3.5 text-emerald-500" />
-            <span>全体表示</span>
+            <span className="hidden xl:inline">全体表示</span>
           </button>
         </div>
       </div>
 
-      {/* 右側：検索（件数巡回＆エッジ検索対応）・フィルタ・フォーカス・表示/分析・取込・書き出し */}
+      {/* 右側：検索＋集約絞り込み＋フォーカス＋ネタバレ＋表示/分析＋プレイ＋入出力 */}
       <div className="flex flex-wrap items-center gap-1.5">
         {/* 横断検索＆巡回ナビ */}
         <div className="relative">
@@ -754,7 +652,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               }}
               placeholder="検索 (Ctrl+F / 線も対応)..."
               title="シーン・場所・時間・登場名簿・選択肢ラベルを検索（Enterで次へ / Shift+Enterで前へ）"
-              className={`w-32 bg-transparent text-xs outline-none transition focus:w-40 placeholder:text-slate-400 ${
+              className={`w-36 bg-transparent text-xs outline-none transition focus:w-48 placeholder:text-slate-400 ${
                 isLight ? 'text-slate-900' : 'text-white'
               }`}
             />
@@ -863,77 +761,213 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           )}
         </div>
 
-        {/* 種別絞り込みセレクト */}
-        <select
-          value={filterKind}
-          onChange={(e) => setFilterKind(e.target.value as FlowNodeKind | '')}
-          title="ノード種別で絞り込み"
-          className={`max-w-[88px] rounded-lg border px-2 py-1 text-xs outline-none ${
-            isLight
-              ? 'border-slate-300 bg-white text-slate-800'
-              : 'border-slate-700 bg-slate-950 text-slate-200'
+        {/* 集約「絞り込み」ドロップダウン（種別・タグ・場所・セーブ/ロード） */}
+        <Dropdown
+          closeOnButtonClick={false}
+          buttonClassName={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+            activeFilterCount > 0
+              ? isLight
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
+                : 'border-indigo-500/50 bg-indigo-500/20 text-indigo-200'
+              : isLight
+              ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
           }`}
+          label={
+            <>
+              <Filter className="h-3.5 w-3.5 text-indigo-400" />
+              <span>絞り込み</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-indigo-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </>
+          }
         >
-          <option value="">全種別</option>
-          {(
-            ['start', 'scene', 'branch', 'condition', 'portal', 'ending', 'note'] as const
-          ).map((k) => (
-            <option key={k} value={k}>
-              {NODE_KIND_META[k].label.split(' ')[0]}
-            </option>
-          ))}
-        </select>
+          <div className="w-60 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-bold">カードの絞り込み・強調</span>
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterKind('');
+                    setFilterRouteTag('');
+                    setFilterLocation('');
+                    if (saveFocus) toggleSaveFocus();
+                    if (loadFocus) toggleLoadFocus();
+                  }}
+                  className="text-[11px] font-semibold text-indigo-400 hover:underline"
+                >
+                  すべて解除
+                </button>
+              )}
+            </div>
 
-        {/* ルートタグ＆場所絞り込み */}
-        {(boardFilters.routes.length > 1 || filterRouteTag) && (
-          <select
-            value={filterRouteTag}
-            onChange={(e) => setFilterRouteTag(e.target.value)}
-            className={`max-w-[100px] rounded-lg border px-2 py-1 text-xs outline-none focus:border-indigo-500 ${
-              isLight
-                ? 'border-slate-300 bg-white text-slate-800'
-                : 'border-slate-700 bg-slate-950 text-slate-200'
-            }`}
-          >
-            <option value="">全タグ</option>
-            {filterRouteTag && !boardFilters.routes.includes(filterRouteTag) && (
-              <option value={filterRouteTag}>{hasSpoilers ? '???' : filterRouteTag}</option>
+            <div className="space-y-1">
+              <label className="text-[10.5px] font-semibold text-slate-400">
+                ノード種別
+              </label>
+              <select
+                value={filterKind}
+                onChange={(e) => setFilterKind(e.target.value as FlowNodeKind | '')}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none"
+              >
+                <option value="">すべての種別</option>
+                {(
+                  ['start', 'scene', 'branch', 'condition', 'portal', 'ending', 'note'] as const
+                ).map((k) => (
+                  <option key={k} value={k}>
+                    {NODE_KIND_META[k].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {(boardFilters.routes.length > 0 || filterRouteTag) && (
+              <div className="space-y-1">
+                <label className="text-[10.5px] font-semibold text-slate-400">
+                  ルート区分タグ
+                </label>
+                <select
+                  value={filterRouteTag}
+                  onChange={(e) => setFilterRouteTag(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none"
+                >
+                  <option value="">すべてのタグ</option>
+                  {filterRouteTag && !boardFilters.routes.includes(filterRouteTag) && (
+                    <option value={filterRouteTag}>
+                      {hasSpoilers ? '???' : filterRouteTag}
+                    </option>
+                  )}
+                  {boardFilters.routes.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
-            {boardFilters.routes.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+
+            {(boardFilters.locations.length > 0 || filterLocation) && (
+              <div className="space-y-1">
+                <label className="text-[10.5px] font-semibold text-slate-400">
+                  {project.locationAxisLabel}
+                </label>
+                <select
+                  value={filterLocation}
+                  onChange={(e) => setFilterLocation(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none"
+                >
+                  <option value="">すべての場所</option>
+                  {filterLocation && !boardFilters.locations.includes(filterLocation) && (
+                    <option value={filterLocation}>
+                      {hasSpoilers ? '???' : filterLocation}
+                    </option>
+                  )}
+                  {boardFilters.locations.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {loc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5 border-t border-slate-800 pt-2">
+              <button
+                type="button"
+                aria-pressed={saveFocus}
+                onClick={toggleSaveFocus}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-semibold transition ${
+                  saveFocus
+                    ? 'border-rose-500 bg-rose-600 text-white'
+                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Save className="h-3 w-3" />
+                <span>SAVEのみ</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={loadFocus}
+                onClick={toggleLoadFocus}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-semibold transition ${
+                  loadFocus
+                    ? 'border-sky-500 bg-sky-600 text-white'
+                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <FolderOpen className="h-3 w-3" />
+                <span>LOADのみ</span>
+              </button>
+            </div>
+          </div>
+        </Dropdown>
+
+        {/* アクティブな絞り込みチップ（適用中のみコンパクト表示・ワンクリック解除） */}
+        {filterKind && (
+          <button
+            type="button"
+            onClick={() => setFilterKind('')}
+            title="種別フィルタを解除"
+            className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-400 hover:bg-indigo-500/30"
+          >
+            <span>{NODE_KIND_META[filterKind].label.split(' ')[0]}</span>
+            <X className="h-2.5 w-2.5" />
+          </button>
         )}
-
-        {(boardFilters.locations.length > 1 || filterLocation) && (
-          <select
-            value={filterLocation}
-            onChange={(e) => setFilterLocation(e.target.value)}
-            className={`max-w-[105px] rounded-lg border px-2 py-1 text-xs outline-none focus:border-emerald-500 ${
-              isLight
-                ? 'border-slate-300 bg-white text-slate-800'
-                : 'border-slate-700 bg-slate-950 text-slate-200'
-            }`}
+        {filterRouteTag && (
+          <button
+            type="button"
+            onClick={() => setFilterRouteTag('')}
+            title="ルートタグフィルタを解除"
+            className="inline-flex max-w-[110px] items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-violet-400 hover:bg-violet-500/30"
           >
-            <option value="">全場所</option>
-            {filterLocation && !boardFilters.locations.includes(filterLocation) && (
-              <option value={filterLocation}>{hasSpoilers ? '???' : filterLocation}</option>
-            )}
-            {boardFilters.locations.map((loc) => (
-              <option key={loc} value={loc}>
-                {loc}
-              </option>
-            ))}
-          </select>
+            <span className="truncate">{hasSpoilers ? '???' : filterRouteTag}</span>
+            <X className="h-2.5 w-2.5 shrink-0" />
+          </button>
+        )}
+        {filterLocation && (
+          <button
+            type="button"
+            onClick={() => setFilterLocation('')}
+            title="場所フィルタを解除"
+            className="inline-flex max-w-[110px] items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-400 hover:bg-emerald-500/30"
+          >
+            <span className="truncate">{hasSpoilers ? '???' : filterLocation}</span>
+            <X className="h-2.5 w-2.5 shrink-0" />
+          </button>
+        )}
+        {saveFocus && (
+          <button
+            type="button"
+            onClick={toggleSaveFocus}
+            title="SAVE強調を解除"
+            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10.5px] font-bold text-white"
+          >
+            <span>SAVE</span>
+            <X className="h-2.5 w-2.5" />
+          </button>
+        )}
+        {loadFocus && (
+          <button
+            type="button"
+            onClick={toggleLoadFocus}
+            title="LOAD強調を解除"
+            className="inline-flex items-center gap-1 rounded-full bg-sky-600 px-2 py-0.5 text-[10.5px] font-bold text-white"
+          >
+            <span>LOAD</span>
+            <X className="h-2.5 w-2.5" />
+          </button>
         )}
 
         {/* ホバー＆選択フォーカス切替ボタン */}
         <button
           type="button"
           onClick={() => setUi({ focusHighlight: !focusHighlight })}
-          title="ノードや接続線をホバー／選択したとき、つながる経路だけを強調表示する"
+          title="ノードや接続線をホバー／選択したとき、流入元（紫）と分岐先（水色）を色分け強調します"
           className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
             focusHighlight
               ? isLight
@@ -1005,18 +1039,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </Dropdown>
         )}
 
-        {/* 表示・分析メニュー（テーマ・トレース深度・線種フィルタ・差分比較・手描き風・各種設定） */}
+        {/* 表示・分析メニュー */}
         <Dropdown
           closeOnButtonClick
           hasBadge={hasActiveAnalysis}
           label={
             <span className="inline-flex items-center gap-1">
-              <Filter className="h-3.5 w-3.5 text-violet-400" />
+              <SlidersHorizontal className="h-3.5 w-3.5 text-violet-400" />
               <span>表示・分析</span>
             </span>
           }
         >
-          <div className="w-68 space-y-3">
+          <div className="w-72 space-y-3">
             <div className="flex items-center justify-between">
               <span className="font-bold">画面テーマ・表示設定</span>
               {hasActiveAnalysis && (
@@ -1026,7 +1060,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     setFilterEdgeLineStyle('');
                     useFlowStore.setState({ traceMode: 'direct' });
                     setDiffCompareBoardId(null);
-                    setUi({ sketchStyle: false });
+                    setUi({ sketchStyle: false, showInspectMarkers: false });
                   }}
                   className="text-[11px] text-indigo-400 hover:underline"
                 >
@@ -1061,11 +1095,23 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               })}
             </div>
 
-            {/* トレース到達範囲 */}
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-400">
-                経路フォーカスの到達範囲
-              </label>
+            {/* トレース到達範囲 + 2色ガイド */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-semibold text-slate-400">
+                  経路フォーカスの到達範囲
+                </label>
+                <div className="flex items-center gap-2 text-[10px] font-semibold">
+                  <span className="inline-flex items-center gap-1 text-violet-300">
+                    <span className="h-2 w-2 rounded-full bg-violet-400" />
+                    ←流入元
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-sky-300">
+                    <span className="h-2 w-2 rounded-full bg-sky-400" />
+                    →分岐先
+                  </span>
+                </div>
+              </div>
               <div className="grid grid-cols-3 gap-1">
                 {(
                   [
@@ -1133,8 +1179,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               </div>
             )}
 
-            {/* 手描き風スタイル & LOD */}
+            {/* 点検マーカー・手描き風スタイル・LOD */}
             <div className="space-y-2 border-t border-slate-800 pt-2.5">
+              <label className="flex items-center justify-between cursor-pointer">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                  点検マーカー（行き止まり等）常時表示
+                </span>
+                <input
+                  type="checkbox"
+                  checked={showInspectMarkers}
+                  onChange={(e) => setUi({ showInspectMarkers: e.target.checked })}
+                />
+              </label>
+
               <label className="flex items-center justify-between cursor-pointer">
                 <span className="inline-flex items-center gap-1.5 font-semibold">
                   <PenTool className="h-3.5 w-3.5 text-amber-400" />
@@ -1159,62 +1217,36 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               </label>
             </div>
 
-            {/* 設定・ショートカットボタン */}
-            <div className="grid grid-cols-2 gap-1.5 border-t border-slate-800 pt-2.5">
+            {/* 設定・項目設定・ショートカットボタン */}
+            <div className="grid grid-cols-3 gap-1 border-t border-slate-800 pt-2.5">
+              <button
+                type="button"
+                data-close-dropdown="true"
+                onClick={onOpenCustomFields}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-1.5 py-1.5 text-[10.5px] font-medium text-slate-100 hover:bg-slate-700"
+              >
+                項目設定
+              </button>
               <button
                 type="button"
                 data-close-dropdown="true"
                 onClick={onOpenDefaultsSettings}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-1.5 py-1.5 text-[10.5px] font-medium text-slate-100 hover:bg-slate-700"
               >
-                <Settings className="h-3.5 w-3.5 text-indigo-400" />
-                デフォルト設定
+                <Settings className="h-3 w-3 text-indigo-400" />
+                既定値
               </button>
               <button
                 type="button"
                 data-close-dropdown="true"
                 onClick={() => useFlowStore.setState({ showHelp: true })}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-1.5 py-1.5 text-[10.5px] font-medium text-slate-100 hover:bg-slate-700"
               >
-                ショートカット
+                キー一覧
               </button>
             </div>
           </div>
         </Dropdown>
-
-        {/* セーブ / ロード強調 */}
-        <button
-          type="button"
-          aria-pressed={saveFocus}
-          onClick={toggleSaveFocus}
-          title="セーブポイント設定済みのカードのみを強調表示"
-          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-            saveFocus
-              ? 'border-rose-600 bg-rose-600 text-white'
-              : isLight
-              ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
-          }`}
-        >
-          <Save className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">セーブ</span>
-        </button>
-        <button
-          type="button"
-          aria-pressed={loadFocus}
-          onClick={toggleLoadFocus}
-          title="ロードポイント設定済みのカードのみを強調表示"
-          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-            loadFocus
-              ? 'border-sky-600 bg-sky-600 text-white'
-              : isLight
-              ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
-          }`}
-        >
-          <FolderOpen className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">ロード</span>
-        </button>
 
         <button
           type="button"
@@ -1241,21 +1273,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           }`}
         >
           <Upload className="h-3.5 w-3.5 text-indigo-500" />
-          <span>取込・一括</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenCustomFields}
-          title="プロジェクト軸名称・カスタム設定項目を編集"
-          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-            isLight
-              ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-500" />
-          <span>項目設定</span>
+          <span className="hidden md:inline">取込</span>
         </button>
 
         <button

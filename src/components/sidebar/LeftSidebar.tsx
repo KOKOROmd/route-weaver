@@ -1,5 +1,6 @@
 import { BoardInspectPanel } from './BoardInspectPanel';
 import { applySpoilers } from '../../utils/spoiler';
+import { checkBoard } from '../../utils/boardCheck';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   FolderKanban,
@@ -37,7 +38,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onOpenOverview,
   onOpenMatrix,
 }) => {
-  const [tab, setTab] = useState<'ルート一覧' | '名簿' | '目次' | '点検'>('ルート一覧');
+  const tab = useFlowStore((s) => s.leftSidebarTab);
+  const setTab = useFlowStore((s) => s.setLeftSidebarTab);
   const uiTheme = useFlowStore((s) => s.uiTheme);
   const isLight = UI_THEMES[uiTheme].isLight;
 
@@ -139,6 +141,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   }, [project.boards, project.activeBoardId]);
 
   const entities = project.entities ?? [];
+  const inspectIssueCount = useMemo(() => {
+    const res = checkBoard(project, activeBoard.id);
+    return (
+      (!res.hasEntry ? 1 : 0) +
+      res.unreachable.length +
+      res.deadEnd.length +
+      res.noDestination.length +
+      res.singleBranch.length
+    );
+  }, [project, activeBoard]);
   const usedEntityIdsOnActiveBoard = useMemo(() => {
     const s = new Set<string>();
     for (const n of activeBoard.nodes) {
@@ -304,9 +316,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             type="button"
             aria-pressed={tab === label}
             onClick={() => setTab(label)}
-            className="border-b-2 border-transparent py-2 text-center transition aria-pressed:border-indigo-500 aria-pressed:font-bold aria-pressed:text-indigo-500"
+            className="inline-flex items-center justify-center gap-1 border-b-2 border-transparent py-2 text-center transition aria-pressed:border-indigo-500 aria-pressed:font-bold aria-pressed:text-indigo-500"
           >
-            {label === '名簿' ? `名簿(${entities.length})` : label}
+            <span>{label === '名簿' ? `名簿(${entities.length})` : label}</span>
+            {label === '点検' && inspectIssueCount > 0 && (
+              <span
+                title={`未解決の構造チェック項目が ${inspectIssueCount} 件あります`}
+                className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[9.5px] font-bold leading-tight text-slate-950"
+              >
+                {inspectIssueCount}
+              </span>
+            )}
           </button>
         ))}
       </div>
